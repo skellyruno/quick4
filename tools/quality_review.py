@@ -120,6 +120,9 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
         if provenance.get("source_commit") and native.get("source_commit") and provenance["source_commit"]!=native["source_commit"]:
             output["warnings"].append("Native checks and screenshot provenance refer to different source commits")
     else: output["warnings"].append("Native quality checks not supplied by renderer")
+    output["process_monitors"]={}
+    for name in ("process-monitor.json","save-monitor.json"):
+        if (folder/name).is_file(): output["process_monitors"][name]=read_json(folder/name)
     output["status"]="review-required"
     return output
 
@@ -155,6 +158,8 @@ def report_summary(report):
         lines.append(f"{s['name']}  |  {s['frames']} frames  |  {s['unchanged_transitions']} unchanged transitions"
                      f"\n    Longest capture gap {s['max_capture_gap_ms']:.1f} ms; {s['long_capture_gaps']} above threshold")
     if not report["sequences"]: lines.append("No sequence manifest.")
+    for name,m in report.get("process_monitors",{}).items():
+        lines.append(f"{name}  |  {m['elapsed_s']:.2f} s  |  peak sampled RSS {m['peak_sampled_rss_sum_bytes']/1048576:.1f} MiB  |  observed CPU {m['observed_cpu_s']:.2f} s")
     lines.extend(["","PROVENANCE & LIMITATIONS",str(native.get("build_note","No native build details supplied.")),
                   "Source: "+str(native.get("source_commit",report.get("capture_provenance",{}).get("source_commit","unverified"))),
                   "Offline callback timing is not real-time DAW CPU. Capture timing is not display FPS.",

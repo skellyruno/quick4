@@ -48,9 +48,9 @@ class Desktop(tk.Tk):
         ttk.Label(self,textvariable=self.status,style="Muted.TLabel",padding=(20,4)).pack(fill="x",side="bottom")
         self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=20,pady=(0,6))
         self.review_tab=ttk.Frame(self.tabs,padding=14); self.capture_tab=ttk.Frame(self.tabs,padding=14)
-        self.metrics_tab=ttk.Frame(self.tabs,padding=14)
-        for t,n in [(self.review_tab,"01  Evidence review"),(self.capture_tab,"02  Native capture"),(self.metrics_tab,"03  Test results")]: self.tabs.add(t,text=n)
-        self.make_review(); self.make_capture(); self.make_metrics()
+        self.metrics_tab=ttk.Frame(self.tabs,padding=14); self.audit_tab=ttk.Frame(self.tabs,padding=14)
+        for t,n in [(self.review_tab,"01  Evidence review"),(self.capture_tab,"02  Native capture"),(self.audit_tab,"03  Skell audit"),(self.metrics_tab,"04  Test results")]: self.tabs.add(t,text=n)
+        self.make_review(); self.make_capture(); self.make_audit(); self.make_metrics()
         self.protocol("WM_DELETE_WINDOW",self.close)
         self.after(100,self.poll)
         if initial: self.after(100,self.refresh)
@@ -110,6 +110,43 @@ class Desktop(tk.Tk):
         self.run_button=ttk.Button(f,text="Build & capture",command=self.run_capture); self.run_button.pack(side="bottom",anchor="e",pady=(4,0))
         self.log=tk.Text(f,height=3,bg="#101215",fg=INK,insertbackground=INK,wrap="word",font=("TkFixedFont",10),relief="flat",highlightthickness=1,highlightbackground="#373e45",padx=7,pady=5,state="disabled")
         self.log.pack(fill="both",expand=True,pady=(4,0))
+    def make_audit(self):
+        f=self.audit_tab
+        ttk.Label(f,text="Skell ecosystem audit",font=("Segoe UI",16,"bold")).pack(anchor="w",pady=(0,8))
+        ttk.Label(f,text="Replay an exact native renderer in a temporary profile. Inspect all evidence after capture.",style="Muted.TLabel").pack(anchor="w")
+        fields=ttk.Frame(f); fields.pack(fill="x",pady=(12,8))
+        self.audit_vars={k:tk.StringVar() for k in ("renderer","commit_file","renderer_sha256","output","baseline")}
+        self.audit_plugin=tk.StringVar(value="skelliere-rack"); self.audit_origin=tk.StringVar(value="local-build")
+        self.audit_save=tk.BooleanVar(value=True)
+        ttk.Label(fields,text="Plugin").grid(row=0,column=0,sticky="w")
+        ttk.Combobox(fields,textvariable=self.audit_plugin,values=sorted(PROFILES),state="readonly").grid(row=0,column=1,sticky="ew",pady=2)
+        ttk.Label(fields,text="Binary origin").grid(row=1,column=0,sticky="w")
+        ttk.Combobox(fields,textvariable=self.audit_origin,values=["local-build","artifact-replay"],state="readonly").grid(row=1,column=1,sticky="ew",pady=2)
+        for i,(key,label,chooser) in enumerate([("renderer","Native renderer",filedialog.askopenfilename),("commit_file","Commit marker",filedialog.askopenfilename),("output","New evidence folder",self.choose_output),("baseline","Baseline (optional)",filedialog.askdirectory)],2):
+            self.path_row(fields,label,self.audit_vars[key],chooser,i)
+        ttk.Label(fields,text="Expected renderer SHA-256").grid(row=6,column=0,sticky="w",padx=(0,10))
+        ttk.Entry(fields,textvariable=self.audit_vars["renderer_sha256"]).grid(row=6,column=1,columnspan=2,sticky="ew",pady=3)
+        ttk.Checkbutton(f,text="Skelliere named preset-save regression (where supported)",variable=self.audit_save).pack(anchor="w",pady=4)
+        self.audit_button=ttk.Button(f,text="Run monitored audit",command=self.run_audit); self.audit_button.pack(anchor="e",side="bottom")
+        self.audit_log=tk.Text(f,height=5,bg="#101215",fg=INK,wrap="word",font=("TkFixedFont",10),padx=8,pady=6,relief="flat",state="disabled")
+        self.audit_log.pack(fill="both",expand=True,pady=(8,0))
+    def audit_command(self):
+        v={k:x.get().strip() for k,x in self.audit_vars.items()}
+        if not all(v[k] for k in ("renderer","commit_file","renderer_sha256","output")): raise ValueError("Provide the native binary, commit marker, expected SHA-256 and a new output folder")
+        if Path(v["output"]).expanduser().exists(): raise ValueError("Choose a new output folder")
+        m=self.audit_plugin.get()
+        cmd=[sys.executable,"--quick4-tool","project_audit"] if getattr(sys,"frozen",False) else [sys.executable,"-m","tools.project_audit"]
+        cmd+=["--plugin",m,"--origin",self.audit_origin.get()]
+        for k in ("renderer","commit_file","output","baseline"):
+            if v[k]: cmd+=["--"+k.replace("_","-"),str(Path(v[k]).expanduser().resolve())]
+        cmd+=["--renderer-sha256",v["renderer_sha256"],"--timeout","600"]
+        if self.audit_save.get() and PROFILES[m]["save_check"]: cmd.append("--save-test")
+        return cmd,v["output"]
+    def run_audit(self):
+        if self.busy: return
+        try: cmd,output=self.audit_command()
+        except ValueError as exc: messagebox.showerror("Audit setup",str(exc)); return
+        self.begin_job(cmd,output,self.audit_log,"Running isolated native audit…")
     def choose_output(self):
         parent=filedialog.askdirectory(title="Choose the parent folder for a new capture run")
         return str(Path(parent)/datetime.now().strftime("quick4-%Y%m%d-%H%M%S-%f")) if parent else ""
@@ -223,8 +260,10 @@ class Desktop(tk.Tk):
         if self.busy: return
         try: cmd,output=self.capture_command()
         except ValueError as exc: messagebox.showerror("Capture setup",str(exc)); return
-        self.busy=True; self.run_button.state(["disabled"]); self.status.set("Running local build and native capture…")
-        self.write(self.log,"Starting local build\n",True)
+        self.begin_job(cmd,output,self.log,"Running local build and native capture…")
+    def begin_job(self,cmd,output,log,status):
+        self.busy=True; self.run_button.state(["disabled"]); self.audit_button.state(["disabled"]); self.status.set(status)
+        self.active_log=log; self.write(log,status+"\n",True)
         def job():
             try:
                 with subprocess.Popen(cmd,cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace") as p:
@@ -237,13 +276,13 @@ class Desktop(tk.Tk):
         for _ in range(200):
             try: kind,value=self.events.get_nowait()
             except queue.Empty: break
-            if kind=="log": self.write(self.log,value)
+            if kind=="log": self.write(self.active_log,value)
             elif kind=="review":
                 self.busy=False; self.install_report(value)
             elif kind=="error":
-                self.busy=False; self.run_button.state(["!disabled"]); self.status.set("Failed: "+value)
+                self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.status.set("Failed: "+value)
             elif kind=="capture":
-                self.busy=False; self.run_button.state(["!disabled"])
+                self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"])
                 code,folder=value
                 if code==0: self.folder.set(folder); self.tabs.select(self.review_tab); self.refresh()
                 else: self.status.set(f"Capture failed • exit {code}; see build log")

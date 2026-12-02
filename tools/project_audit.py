@@ -58,7 +58,7 @@ def prefix():
 def audit(args):
     profile=PROFILES[args.plugin]; binary=args.renderer.expanduser().resolve()
     output=args.output.expanduser().resolve()
-    revision=args.commit_file.read_text(encoding="utf-8").strip()
+    revision=args.commit_file.read_text(encoding="utf-8-sig").strip()
     if not re.fullmatch("[a-f0-9]{40}",revision): raise ValueError("Invalid revision marker")
     actual=sha(binary)
     if actual!=args.renderer_sha256.lower(): raise ValueError("Renderer hash mismatch")

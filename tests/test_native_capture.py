@@ -24,7 +24,7 @@ class NativeCaptureTests(unittest.TestCase):
             juce.mkdir()
             (juce/"CMakeLists.txt").write_text("project(JUCE VERSION 8.0.15 LANGUAGES C CXX)")
             self.assertEqual(juce_version(juce), "8.0.15")
-            self.assertEqual(select_juce(project, None, root, None), (juce, "8.0.15"))
+            self.assertEqual(select_juce(project, None, root, None), (juce.resolve(), "8.0.15"))
             with self.assertRaises(ValueError):
                 select_juce(project, juce, root, "8.0.12")
             (juce/"CMakeLists.txt").write_text("project(JUCE VERSION 8.0.12)")
