@@ -1,0 +1,25 @@
+name: Quick4 native Windows input
+on:
+  pull_request:
+    paths:
+      - 'tools/windows_pointer.py'
+      - '.github/workflows/windows-input.yml'
+  workflow_dispatch:
+concurrency:
+  group: quick4-native-input-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  input:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.windows_pointer --disposable-self-test
