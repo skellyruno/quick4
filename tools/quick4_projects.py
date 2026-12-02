@@ -19,6 +19,10 @@ import time
 # Each entry is a real, opt-in CMake target in that repository.
 # "wired" means code exists; it does NOT imply the local C++ build was tested.
 PROJECTS = {
+    "skelliere-rack": {
+        "target": "SkelliereRackUIRenderer", "option": "SKELLIERE_BUILD_UI_RENDERER",
+        "core_dependency": "", "status": "native-profile-wired", "extra": [],
+    },
     "skell-master-vst": {
         "target": "SkellyMasterUIRenderer",
         "option": "SKELLY_MASTER_BUILD_UI_RENDERER",
@@ -159,7 +163,7 @@ def main() -> int:
            "-DCMAKE_BUILD_TYPE=Release",
            "-DCMAKE_CXX_FLAGS_RELEASE=-O0 -DNDEBUG",
            "-DCMAKE_C_FLAGS_RELEASE=-O0 -DNDEBUG",
-           f"-DJUCE_PATH={juce}",f"-D{cfg['option']}=ON"]
+           f"-DJUCE_PATH={juce}", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",f"-D{cfg['option']}=ON"]
     if coredep=="SKELLCORE_PATH":
         cmake.append(f"-DSKELLCORE_PATH={core/'SkellCore'}")
     elif coredep:
@@ -184,11 +188,11 @@ def main() -> int:
         entries=manifest.get("scenes",[])
         if len(entries)!=(manifest.get("count")):
             raise RuntimeError("Invalid scene count in actual renderer manifest")
-        if not args.full and len(entries)!=4:
-            raise RuntimeError("Quick4 expected precisely four real GUI screenshots")
+        if not args.full and len(entries)!=(6 if args.plugin=="skelliere-rack" else 4):
+            raise RuntimeError("Quick4 native manifest count mismatch")
         expected={"contact-sheet.png"}|{entry["file"] for entry in entries}
         found={x.name for x in output.glob("*.png")}
-        if expected!=found:
+        if (not expected.issubset(found) if args.plugin=="skelliere-rack" else expected!=found):
             raise RuntimeError("Missing or stale UI screenshots: "+repr(expected^found))
         for item in entries:
             frame=output/item["file"]

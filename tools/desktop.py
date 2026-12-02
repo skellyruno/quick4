@@ -12,6 +12,7 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import ImageTk
 from tools.quality_review import review, load_image, report_summary
 from tools.quick4_projects import PROJECTS
+from tools.project_audit import PROFILES
 
 ROOT=Path(__file__).resolve().parents[1]
 BG="#14171b"; PANEL="#20252b"; INK="#e9edf0"; DIM="#9ba7b2"; ACCENT="#b9cdb9"
@@ -203,12 +204,14 @@ class Desktop(tk.Tk):
         if Path(v["output"]).expanduser().exists(): raise ValueError("Choose a new evidence directory")
         v={k:str(Path(x).expanduser().resolve()) if k in ("project","juce","build","output","core") and x else x for k,x in v.items()}
         m=self.mode.get()
+        if getattr(sys,"frozen",False) and m in PROJECTS:
+            raise ValueError("Packaged build: use an explicit native renderer profile; registered legacy router needs source Python")
         if m in PROJECTS:
             if not sys.platform.startswith("linux"): raise ValueError("Legacy registered project router requires Linux/Xvfb; use an external native renderer profile on Windows")
             cmd=[sys.executable,str(ROOT/"tools/quick4_projects.py"),"--plugin",m]
             if v["core"]: cmd+=["--skellcore",v["core"]]
         else:
-            cmd=[sys.executable,str(ROOT/"tools/native_capture.py"),"--protocol","rackstrip" if m.endswith("RackStrip") else "manifest","--target",v["target"],"--enable",v["option"]]
+            cmd=([sys.executable,"--quick4-tool","native_capture"] if getattr(sys,"frozen",False) else [sys.executable,str(ROOT/"tools/native_capture.py")])+["--protocol","rackstrip" if m.endswith("RackStrip") else "manifest","--target",v["target"],"--enable",v["option"]]
             if v["version"]: cmd+=["--juce-version",v["version"]]
             for scene in v["scenes"].split(","):
                 if scene.strip(): cmd+=["--scene",scene.strip()]

@@ -1,0 +1,18 @@
+"""Quick4 desktop/CLI entry; also supports frozen Windows self-invocation."""
+import sys
+def main():
+    if len(sys.argv)>1 and sys.argv[1]=="--self-test":
+        from tools import desktop, native_capture, project_audit, process_monitor, quality_review
+        print("Quick4 modules imported");return 0
+    if len(sys.argv)>2 and sys.argv[1]=="--quick4-tool":
+        name=sys.argv[2]; args=sys.argv[3:]
+        if name=="native_capture":
+            from tools.native_capture import main as run
+        elif name=="project_audit":
+            from tools.project_audit import main as run
+        else:raise SystemExit("Unsupported packaged tool")
+        return run(args)
+    from tools.desktop import Desktop
+    Desktop(sys.argv[1] if len(sys.argv)>1 else None).mainloop()
+    return 0
+if __name__=="__main__":raise SystemExit(main())

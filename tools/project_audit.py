@@ -1,0 +1,113 @@
+"""Centralized, isolated capture/replay for Skelliere and Skell Preset."""
+from __future__ import annotations
+import argparse, hashlib, json, os, re, shutil, sys, tempfile
+from pathlib import Path
+from tools.native_capture import png_info
+from tools.quality_review import review
+from tools.process_monitor import run_monitored
+
+PROFILES={
+    "skelliere-rack":{
+        "target":"SkelliereRackUIRenderer","option":"SKELLIERE_BUILD_UI_RENDERER",
+        "required":["approved_studio.png","studio_edit.png","library_hidden.png","studio_midnight.png","guard_on.png","rack_70.png"],
+        "aux_required":["fresh_empty.png","main_preset_menu.png"],
+        "save_check":True},
+    "skell-preset-vst":{
+        "target":"SkellPresetUIRenderer","option":"SKELL_PRESET_BUILD_UI_RENDERER",
+        "required":["obsidian-simple-100.png","obsidian-advanced-100.png","obsidian-module-picker-70.png","obsidian-mic-panel-70.png"],
+        "aux_required":[],"save_check":False},
+}
+
+def sha(path):
+    h=hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda:f.read(1024*1024),b""): h.update(block)
+    return h.hexdigest()
+
+def verify_manifest(folder,profile):
+    data=json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
+    entries=data.get("scenes",[])
+    names=[x["file"] for x in entries]
+    if len(names)!=len(set(names)) or data.get("count")!=len(names) or set(names)!=set(profile["required"]):
+        raise ValueError(f"Native manifest mismatch: {names}")
+    found={}
+    for item in entries:
+        name=item["file"]
+        if Path(name).name!=name or "/" in name or "\\" in name or not name.endswith(".png"): raise ValueError("Unsafe manifest filename")
+        path=folder/name
+        if path.is_symlink(): raise ValueError("Symlinked scene")
+        row=png_info(path)
+        if (row["width"],row["height"])!=(item["width"],item["height"]): raise ValueError("Scene dimensions differ from native manifest")
+        found[name]=row
+    if len({r["sha256"] for r in found.values()})!=len(found): raise ValueError("Distinct required scenes are identical")
+    auxiliary=[]
+    for path in sorted(folder.glob("*.png")):
+        if path.name not in found:
+            if path.is_symlink(): raise ValueError("Symlinked auxiliary capture")
+            auxiliary.append(png_info(path))
+    if not set(profile["aux_required"])<={r["file"] for r in auxiliary}: raise ValueError("Required actual menu/empty evidence missing")
+    return list(found.values()),auxiliary
+
+def prefix():
+    if sys.platform.startswith("linux"):
+        if not shutil.which("xvfb-run"): raise ValueError("Linux needs Xvfb")
+        return ["xvfb-run","-a","-s","-screen 0 1920x1200x24"]
+    if os.name=="nt": return []
+    raise ValueError("Unsupported local renderer platform")
+
+def audit(args):
+    profile=PROFILES[args.plugin]; binary=args.renderer.expanduser().resolve()
+    output=args.output.expanduser().resolve()
+    revision=args.commit_file.read_text(encoding="utf-8").strip()
+    if not re.fullmatch("[a-f0-9]{40}",revision): raise ValueError("Invalid revision marker")
+    actual=sha(binary)
+    if actual!=args.renderer_sha256.lower(): raise ValueError("Renderer hash mismatch")
+    if args.origin not in ("local-build","artifact-replay"): raise ValueError("Unknown provenance")
+    # A caller-supplied marker/hash is evidence, not attestation of a build from source.
+    output.mkdir(parents=True,exist_ok=False)
+    result={"plugin":args.plugin,"source_commit":revision,"renderer_sha256":actual,
+            "origin":args.origin,"source_attestation":"caller-supplied revision marker and verified binary hash",
+            "visual_review":"required","host_validation":"not performed","passed":False}
+    try:
+        with tempfile.TemporaryDirectory(prefix="quick4-isolated-profile-") as temp:
+            home=Path(temp); env=os.environ.copy()
+            for k,sub in {"HOME":"","XDG_CONFIG_HOME":"config","XDG_DATA_HOME":"data","XDG_CACHE_HOME":"cache","APPDATA":"appdata","LOCALAPPDATA":"localappdata","USERPROFILE":""}.items():
+                value=home/sub; value.mkdir(exist_ok=True); env[k]=str(value)
+            result["profile_isolation"]="temporary environment directories; not a security sandbox"
+            execution=run_monitored([*prefix(),binary,"--output",output],output/"renderer.log",output/"process-monitor.json",
+                                    timeout=args.timeout,env=env,cwd=home)
+            result["renderer_exit_code"]=execution["exit_code"]
+            if execution["exit_code"] or execution["timed_out"]: raise RuntimeError("Native renderer failed or timed out; inspect renderer.log")
+            scenes,aux=verify_manifest(output,profile)
+            result["scenes"]=scenes; result["auxiliary_scenes"]=aux
+            if args.save_test:
+                if not profile["save_check"]: raise ValueError("This profile has no separate save-dialog test")
+                capture=output/"managed-save-dialog.png"
+                save=run_monitored([*prefix(),binary,"--preset-save-test",capture],output/"save-test.log",output/"save-monitor.json",timeout=args.timeout,env=env,cwd=home)
+                if save["exit_code"] or save["timed_out"]: raise RuntimeError("Native preset-save test failed")
+                result["managed_save_dialog"]=png_info(capture)
+            if sha(binary)!=actual: raise RuntimeError("Renderer changed during audit")
+            result["passed"]=True
+    except (OSError,ValueError,RuntimeError,KeyError) as exc:
+        result["error"]=str(exc)
+    with (output/"quick4-report.json").open("x",encoding="utf-8") as f: json.dump(result,f,indent=2)
+    if result["passed"]:
+        report=review(output,args.baseline)
+        with (output/"review.json").open("x",encoding="utf-8") as f: json.dump(report,f,indent=2)
+    print(json.dumps({k:v for k,v in result.items() if k not in ("scenes","auxiliary_scenes")},indent=2))
+    return 0 if result["passed"] else 1
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--plugin",choices=sorted(PROFILES),required=True)
+    p.add_argument("--renderer",type=Path,required=True)
+    p.add_argument("--commit-file",type=Path,required=True)
+    p.add_argument("--renderer-sha256",required=True)
+    p.add_argument("--origin",choices=["local-build","artifact-replay"],required=True)
+    p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--baseline",type=Path)
+    p.add_argument("--timeout",type=float,default=240)
+    p.add_argument("--save-test",action="store_true")
+    try: return audit(p.parse_args(argv))
+    except (OSError,ValueError,KeyError) as exc: print(f"Quick4 audit failed: {exc}",file=sys.stderr);return 1
+if __name__=="__main__": raise SystemExit(main())

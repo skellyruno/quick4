@@ -27,3 +27,6 @@ The dependency-cache workflows are manual-only after initial recovery, so routin
 
 ## Quality Control Center
 Launch `python -m tools.desktop` after installing `requirements.txt`. See [Quality Control integration](docs/QUALITY_CONTROL.md) for native layout assertions, menu state testing, animation sequences, preset round trips, offline callback profiling, image regression analysis and the desktop workflow.
+
+## Skelliere and Skell Preset quality gates
+See [ecosystem QC](docs/ECOSYSTEM_QC.md) for the pinned native renderer replay, preset-save suite, process monitoring, private Xvfb input, semantic assertions, local fixture library and FL Studio verification checklist.
