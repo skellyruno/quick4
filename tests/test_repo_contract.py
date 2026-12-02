@@ -49,3 +49,40 @@ class RendererProtocolTests(unittest.TestCase):
             with self.assertRaises(ValueError):inspect(p,a)
             package(f"Commit: {a}\nCommit: {b}\n")
             with self.assertRaises(ValueError):inspect(p,a)
+
+    def test_rack_generation_preserves_strict_current_contract(self):
+        from tools.project_audit import audit_profile
+        legacy=audit_profile('skelliere-rack',rack_protocol='legacy')
+        self.assertEqual(len(legacy['required']),4)
+        self.assertFalse(legacy['save_check'])
+        self.assertIn('contact-sheet.png',legacy['aux_required'])
+        current=audit_profile('skelliere-rack')
+        self.assertEqual(len(current['required']),6)
+        self.assertTrue(current['save_check'])
+        with self.assertRaises(ValueError):audit_profile('skell-preset-vst',rack_protocol='legacy')
+
+    def test_deesser_extended_requires_actual_popup_scenes(self):
+        from tools.project_audit import audit_profile
+        p=audit_profile('skell-deesser-vst',True)
+        self.assertEqual(len(p['required']),19)
+        self.assertEqual(p['args'],['--full'])
+        self.assertTrue(p['window_manager'])
+        self.assertEqual(len(p['aux_required']),5)
+        self.assertIn('popup-preset.png',p['aux_required'])
+
+    def test_preflight_detects_cmake_drift_and_invalid_protocol(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);(root/'.quick4').mkdir()
+            raw=b'FetchContent_Declare(JUCE GIT_TAG 8.0.12)\noption(SKELLIERE_BUILD_UI_RENDERER "test" OFF)\nadd_executable(SkelliereRackUIRenderer test.cpp)\n'
+            blob=hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+            (root/'CMakeLists.txt').write_bytes(raw)
+            contract={'schema':1,'repository':'skellyruno/skelliere-rack','quick4_commit':'a'*40,'mode':'native-audit','profile':'skelliere-rack','target':'SkelliereRackUIRenderer','option':'SKELLIERE_BUILD_UI_RENDERER','juce_tag':'8.0.12','rack_protocol':'legacy','inspected_cmake_blob':blob}
+            p=root/'.quick4/project.json';p.write_text(json.dumps(contract))
+            r=doctor(root,revision='a'*40)
+            self.assertTrue(next(x for x in r['checks'] if x['check']=='cmake-identity')['passed'])
+            self.assertEqual(r['audit_options']['rack_protocol'],'legacy')
+            (root/'CMakeLists.txt').write_bytes(raw+b'# changed\n')
+            self.assertFalse(next(x for x in doctor(root,revision='a'*40)['checks'] if x['check']=='cmake-identity')['passed'])
+            contract['save_test']=True;p.write_text(json.dumps(contract))
+            with self.assertRaises(ValueError):read_contract(root)

@@ -12,7 +12,7 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import ImageTk
 from tools.quality_review import review, load_image, report_summary
 from tools.quick4_projects import PROJECTS
-from tools.project_audit import PROFILES, PRESET_PROTOCOLS, audit_profile
+from tools.project_audit import PROFILES, PRESET_PROTOCOLS, RACK_PROTOCOLS, EXTENDED_PROFILES, audit_profile
 from tools.workspace import read_profile, doctor, pin_audit, save_profile
 from tools.project_audit import sha
 from tools.reference_vault import Vault
@@ -33,6 +33,7 @@ class Desktop(tk.Tk):
         self.style.configure("Title.TLabel",font=("Segoe UI",22,"bold"),foreground=ACCENT)
         self.style.configure("TButton",padding=(12,5))
         self.style.map("TButton",background=[("active","#394740"),("disabled","#25292e")],foreground=[("disabled",DIM)])
+        self.style.map("TCheckbutton",background=[("disabled",BG),("active","#303c36")],foreground=[("disabled",DIM)],indicatorcolor=[("disabled","#30373e"),("selected","#b9cdb9")])
         self.style.map("TCombobox",fieldbackground=[("readonly",PANEL)],foreground=[("readonly",INK)],selectbackground=[("readonly",PANEL)],selectforeground=[("readonly",INK)])
         self.option_add("*TCombobox*Listbox.background",PANEL); self.option_add("*TCombobox*Listbox.foreground",INK)
         self.style.configure("Treeview",background=PANEL,fieldbackground=PANEL,foreground=INK,rowheight=27)
@@ -253,23 +254,46 @@ class Desktop(tk.Tk):
         self.audit_plugin=tk.StringVar(value="skelliere-rack"); self.audit_origin=tk.StringVar(value="local-build")
         self.audit_save=tk.BooleanVar(value=True); self.audit_extended=tk.BooleanVar(value=False); self.audit_protocol=tk.StringVar(value="current")
         ttk.Label(fields,text="Plugin").grid(row=0,column=0,sticky="w")
-        ttk.Combobox(fields,textvariable=self.audit_plugin,values=sorted(PROFILES),state="readonly").grid(row=0,column=1,sticky="ew",pady=2)
+        plugin_selector=ttk.Combobox(fields,textvariable=self.audit_plugin,values=sorted(PROFILES),state="readonly")
+        plugin_selector.grid(row=0,column=1,sticky="ew",pady=2)
         ttk.Label(fields,text="Binary origin").grid(row=1,column=0,sticky="w")
         ttk.Combobox(fields,textvariable=self.audit_origin,values=["local-build","artifact-replay"],state="readonly").grid(row=1,column=1,sticky="ew",pady=2)
         for i,(key,label,chooser) in enumerate([("renderer","Native renderer",filedialog.askopenfilename),("commit_file","Commit marker",filedialog.askopenfilename),("output","New evidence folder",self.choose_output),("baseline","Baseline (optional)",filedialog.askdirectory)],2):
             self.path_row(fields,label,self.audit_vars[key],chooser,i)
         ttk.Label(fields,text="Expected renderer SHA-256").grid(row=6,column=0,sticky="w",padx=(0,10))
         ttk.Entry(fields,textvariable=self.audit_vars["renderer_sha256"]).grid(row=6,column=1,columnspan=2,sticky="ew",pady=3)
-        ttk.Label(fields,text="Preset renderer protocol").grid(row=7,column=0,sticky="w")
-        ttk.Combobox(fields,textvariable=self.audit_protocol,values=PRESET_PROTOCOLS,state="readonly").grid(row=7,column=1,sticky="ew",pady=2)
+        ttk.Label(fields,text="Renderer protocol").grid(row=7,column=0,sticky="w")
+        self.audit_protocol_box=ttk.Combobox(fields,textvariable=self.audit_protocol,values=RACK_PROTOCOLS,state="readonly")
+        self.audit_protocol_box.grid(row=7,column=1,sticky="ew",pady=2)
         options=ttk.Frame(f); options.pack(fill="x",pady=4)
-        ttk.Checkbutton(options,text="Skelliere preset-save regression",variable=self.audit_save).pack(side="left")
-        ttk.Checkbutton(options,text="Skell Preset extended audit",variable=self.audit_extended).pack(side="left",padx=(14,0))
+        self.audit_save_box=ttk.Checkbutton(options,text="Skelliere preset-save regression",variable=self.audit_save);self.audit_save_box.pack(side="left")
+        self.audit_extended_box=ttk.Checkbutton(options,text="Extended Preset / DeEsser audit",variable=self.audit_extended);self.audit_extended_box.pack(side="left",padx=(14,0))
+        plugin_selector.bind("<<ComboboxSelected>>",lambda _ :self.sync_audit_options(True))
+        self.audit_protocol_box.bind("<<ComboboxSelected>>",lambda _ :self.sync_audit_options(False))
+        self.sync_audit_options(False)
         footer=ttk.Frame(f);footer.pack(fill="x",side="bottom")
         ttk.Button(footer,text="Save workspace profile",command=self.save_audit_profile).pack(side="left")
         self.audit_button=ttk.Button(footer,text="Run monitored audit",command=self.run_audit); self.audit_button.pack(side="right")
         self.audit_log=tk.Text(f,height=5,bg="#101215",fg=INK,wrap="word",font=("TkFixedFont",10),padx=8,pady=6,relief="flat",state="disabled")
         self.audit_log.pack(fill="both",expand=True,pady=(8,0))
+    def sync_audit_options(self,reset=False):
+        plugin=self.audit_plugin.get()
+        protocols=PRESET_PROTOCOLS if plugin=="skell-preset-vst" else RACK_PROTOCOLS if plugin=="skelliere-rack" else ("current",)
+        self.audit_protocol_box.configure(values=protocols)
+        if reset or self.audit_protocol.get() not in protocols:self.audit_protocol.set("current")
+        legacy=self.audit_protocol.get()!="current"
+        can_save=plugin=="skelliere-rack" and not legacy
+        can_extend=plugin in EXTENDED_PROFILES and not legacy
+        for box,var,enabled in ((self.audit_save_box,self.audit_save,can_save),(self.audit_extended_box,self.audit_extended,can_extend)):
+            box.state(["!disabled"] if enabled else ["disabled"])
+            if not enabled:var.set(False)
+    def audit_parameters(self):
+        plugin=self.audit_plugin.get();protocol=self.audit_protocol.get()
+        preset=protocol if plugin=="skell-preset-vst" else "current"
+        rack=protocol if plugin=="skelliere-rack" else "current"
+        extended=self.audit_extended.get()
+        profile=audit_profile(plugin,extended,preset,rack)
+        return extended,preset,rack,self.audit_save.get() and profile["save_check"]
     def save_audit_profile(self):
         if self.busy:return
         try:
@@ -286,9 +310,10 @@ class Desktop(tk.Tk):
                 while name in ids:name=f"{m}-ui-{n}";n+=1
             target=filedialog.asksaveasfilename(title="Save new pinned workspace profile",defaultextension=".json",filetypes=[("Quick4 profile","*.json")],initialdir=str(base.parent) if base else None)
             if not target:return
+            extended,preset,rack,save=self.audit_parameters()
             job=pin_audit(m,Path(v["renderer"]),Path(v["commit_file"]),self.audit_origin.get(),
-                extended=self.audit_extended.get() and m=="skell-preset-vst",save_test=self.audit_save.get() and PROFILES[m]["save_check"],
-                baseline=Path(v["baseline"]) if v["baseline"] else None,expected=v["renderer_sha256"] or None,job_id=name,preset_protocol=self.audit_protocol.get() if m=="skell-preset-vst" else "current")
+                extended=extended,save_test=save,
+                baseline=Path(v["baseline"]) if v["baseline"] else None,expected=v["renderer_sha256"] or None,job_id=name,preset_protocol=preset,rack_protocol=rack)
             path=save_profile(job,Path(target),base)
             self.audit_vars["renderer_sha256"].set(job["binary"]["sha256"])
             self.workspace_profile.set(str(path));self.tabs.select(self.workspace_tab);self.load_workspace()
@@ -303,11 +328,11 @@ class Desktop(tk.Tk):
         for k in ("renderer","commit_file","output","baseline"):
             if v[k]: cmd+=["--"+k.replace("_","-"),str(Path(v[k]).expanduser().resolve())]
         cmd+=["--renderer-sha256",v["renderer_sha256"],"--timeout","600"]
-        if self.audit_save.get() and PROFILES[m]["save_check"]: cmd.append("--save-test")
-        protocol=self.audit_protocol.get() if m=="skell-preset-vst" else "current"
-        audit_profile(m,self.audit_extended.get() and m=="skell-preset-vst",protocol)
-        if protocol!="current":cmd+=["--preset-protocol",protocol]
-        if self.audit_extended.get() and m=="skell-preset-vst":cmd.append("--extended")
+        extended,preset,rack,save=self.audit_parameters()
+        if save:cmd.append("--save-test")
+        if preset!="current":cmd+=["--preset-protocol",preset]
+        if rack!="current":cmd+=["--rack-protocol",rack]
+        if extended:cmd.append("--extended")
         return cmd,v["output"]
     def run_audit(self):
         if self.busy: return

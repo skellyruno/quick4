@@ -7,6 +7,10 @@ from tools.quality_review import review
 from tools.process_monitor import run_monitored
 
 PROFILES={
+    "skell-deesser-vst":{
+        "target":"SkellyDeEsserUIRenderer","option":"SKELLY_DEESSER_BUILD_UI_RENDERER",
+        "required":[n+".png" for n in ("compact_split","compact_phrase","compact_preset_b","compact_frequency_high")],
+        "aux_required":["contact-sheet.png"],"save_check":False},
     "skell-separator-vst":{
         "target":"SkellSeparatorUIRenderer","option":"SKELL_BUILD_UI_RENDERER",
         "required":[n+".png" for n in ("compact-classical","compact-bypass","compact-voice-solo","compact-neural","standard-classical","large-classical","compact-guided-tour","large-guided-tour")],
@@ -27,10 +31,17 @@ PROFILES={
 }
 
 PRESET_PROTOCOLS=("current","legacy","legacy-extras")
+RACK_PROTOCOLS=("current","legacy")
+EXTENDED_PROFILES={"skell-preset-vst","skell-deesser-vst"}
 
-def audit_profile(plugin, extended=False, preset_protocol="current"):
+def audit_profile(plugin, extended=False, preset_protocol="current", rack_protocol="current"):
     profile=dict(PROFILES[plugin])
     profile["args"]=[]
+    profile["window_manager"]=False
+    if rack_protocol not in RACK_PROTOCOLS:raise ValueError("Unknown Skelliere renderer protocol")
+    if rack_protocol=="legacy":
+        if plugin!="skelliere-rack" or extended:raise ValueError("Legacy Skelliere four-scene protocol does not support extended audit")
+        profile.update(required=[n+".png" for n in ("approved_studio","studio_edit","library_hidden","studio_midnight")],aux_required=["contact-sheet.png"],save_check=False)
     if preset_protocol not in PRESET_PROTOCOLS:raise ValueError("Unknown Preset renderer protocol")
     if preset_protocol!="current":
         if plugin!="skell-preset-vst" or extended:raise ValueError("Legacy Preset protocol does not support the extended routing audit")
@@ -44,8 +55,13 @@ def audit_profile(plugin, extended=False, preset_protocol="current"):
                 "obsidian-alchemist-refined-trial-100","obsidian-alchemist-lighter-dynamics-100",
                 "obsidian-alchemist-fast-compressor-blend-100","obsidian-alchemist-smooth-compressor-blend-100",
                 "obsidian-alchemist-serial-dynamics-100","obsidian-rack-context-menu-100")]
-    if extended:
-        if plugin!="skell-preset-vst": raise ValueError("Extended audit currently supported for Skell Preset only")
+    if extended and plugin=="skell-deesser-vst":
+        profile["args"]=["--full"]
+        profile["window_manager"]=True
+        profile["required"]=[f"{size}_{mode}.png" for size in ("minimum","compact","medium","large","maximum") for mode in ("split","phrase")]+[f"compact_{name}.png" for name in ("wide","sidechain","bandpass","preset_b","disabled","threshold_low","threshold_high","frequency_high","keyboard_focus")]
+        profile["aux_required"]=["contact-sheet.png","popup-filter.png","popup-preset.png","popup-settings.png","popup-contact-sheet.png"]
+    elif extended:
+        if plugin!="skell-preset-vst": raise ValueError("Extended audit unavailable for this profile")
         profile["args"]=["--aux-rack-audit","--extras"]
         profile["aux_required"]=[
             *(f"aux-racks-{w}.png" for w in (818,1168,1460)),
@@ -116,7 +132,9 @@ fi
     raise ValueError("Unsupported local renderer platform")
 
 def audit(args):
-    profile=audit_profile(args.plugin,args.extended,getattr(args,"preset_protocol","current")); binary=args.renderer.expanduser().resolve()
+    profile=audit_profile(args.plugin,args.extended,getattr(args,"preset_protocol","current"),getattr(args,"rack_protocol","current"));
+    if args.save_test and not profile["save_check"]:raise ValueError("Selected protocol has no preset-save test")
+    binary=args.renderer.expanduser().resolve()
     output=args.output.expanduser().resolve()
     revision=args.commit_file.read_text(encoding="utf-8-sig").strip()
     if not re.fullmatch("[a-f0-9]{40}",revision): raise ValueError("Invalid revision marker")
@@ -126,7 +144,7 @@ def audit(args):
     # A caller-supplied marker/hash is evidence, not attestation of a build from source.
     output.mkdir(parents=True,exist_ok=False)
     result={"plugin":args.plugin,"source_commit":revision,"renderer_sha256":actual,
-            "origin":args.origin,"renderer_args":profile["args"],"source_attestation":"caller-supplied revision marker and verified binary hash",
+            "origin":args.origin,"renderer_args":profile["args"],"preset_protocol":getattr(args,"preset_protocol","current"),"rack_protocol":getattr(args,"rack_protocol","current"),"extended":args.extended,"source_attestation":"caller-supplied revision marker and verified binary hash",
             "visual_review":"required","host_validation":"not performed","passed":False}
     try:
         with tempfile.TemporaryDirectory(prefix="quick4-isolated-profile-") as temp:
@@ -134,7 +152,7 @@ def audit(args):
             for k,sub in {"HOME":"","XDG_CONFIG_HOME":"config","XDG_DATA_HOME":"data","XDG_CACHE_HOME":"cache","APPDATA":"appdata","LOCALAPPDATA":"localappdata","USERPROFILE":""}.items():
                 value=home/sub; value.mkdir(exist_ok=True); env[k]=str(value)
             result["profile_isolation"]="temporary environment directories; not a security sandbox"
-            execution=run_monitored([*prefix(),binary,"--output",output,*profile["args"]],output/"renderer.log",output/"process-monitor.json",
+            execution=run_monitored([*prefix(window_manager=profile["window_manager"]),binary,"--output",output,*profile["args"]],output/"renderer.log",output/"process-monitor.json",
                                     timeout=args.timeout,env=env,cwd=home)
             result["renderer_exit_code"]=execution["exit_code"]
             if execution["exit_code"] or execution["timed_out"]: raise RuntimeError("Native renderer failed or timed out; inspect renderer.log")
@@ -168,7 +186,8 @@ def main(argv=None):
     p.add_argument("--baseline",type=Path)
     p.add_argument("--timeout",type=float,default=240)
     p.add_argument("--save-test",action="store_true")
-    p.add_argument("--extended",action="store_true",help="Skell Preset routing and library audit")
+    p.add_argument("--extended",action="store_true",help="Extended Preset or DeEsser audit")
+    p.add_argument("--rack-protocol",choices=RACK_PROTOCOLS,default="current",help="Skelliere renderer generation; legacy supports four scenes and no preset-save test")
     p.add_argument("--preset-protocol",choices=PRESET_PROTOCOLS,default="current",help="Explicit renderer generation; legacy requires --quick4")
     try: return audit(p.parse_args(argv))
     except (OSError,ValueError,KeyError) as exc: print(f"Quick4 audit failed: {exc}",file=sys.stderr);return 1

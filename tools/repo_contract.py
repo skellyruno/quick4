@@ -3,9 +3,9 @@
 Contracts are deliberately declarative. A renderer declaration is not a passing test.
 No network, CMake configuration, or production file edits are performed by doctor.
 """
-import argparse,json,re,shutil,subprocess,sys
+import argparse,hashlib,json,re,shutil,subprocess,sys
 from pathlib import Path
-from tools.project_audit import PROFILES,sha
+from tools.project_audit import PROFILES,sha,audit_profile
 from tools.quick4_projects import PROJECTS
 from tools.native_capture import juce_version
 from tools.cached_build import cache_values
@@ -38,6 +38,11 @@ def read_contract(project):
         if not entry or any(c.get(k)!=entry[k] for k in ("target","option")):raise ValueError("Contract renderer differs from central registry")
     for k in ("target","option"):
         if c.get(k) is not None and not re.fullmatch(r"[A-Za-z0-9_]+",c[k]):raise ValueError("Invalid CMake "+k)
+    if c["mode"]=="native-audit":
+        if type(c.get("extended",False)) is not bool or type(c.get("save_test",False)) is not bool:raise ValueError("Invalid audit switches")
+        profile=audit_profile(c["profile"],c.get("extended",False),c.get("preset_protocol","current"),c.get("rack_protocol","current"))
+        if c.get("save_test",False) and not profile["save_check"]:raise ValueError("Selected renderer protocol does not support preset-save test")
+    if c.get("inspected_cmake_blob") is not None and not REV.fullmatch(c["inspected_cmake_blob"]):raise ValueError("Invalid inspected CMake blob")
     return c
 def tag_from_cmake(text):
     found=set(re.findall(r"\bFetchContent_Declare\s*\(\s*JUCE\b[^)]*?\bGIT_TAG\s+[\"']?([^\s\"')]+)",text,re.I|re.S))
@@ -62,7 +67,11 @@ def doctor(project,juce=None,build=None,revision=None):
         cmake=project/"CMakeLists.txt"
         check("source",cmake.is_file(),"Root CMake source "+("found" if cmake.is_file() else "missing"))
         if cmake.is_file():
-            text=cmake.read_text(encoding="utf-8",errors="replace")
+            raw=cmake.read_bytes()
+            if c.get("inspected_cmake_blob"):
+                actual_blob=hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+                check("cmake-identity",actual_blob==c["inspected_cmake_blob"],"Inspected CMake graph identity; update contract only after reviewing graph changes")
+            text=raw.decode("utf-8",errors="replace")
             for k in ("target","option"):
                 if c.get(k):check(k,re.search(r"\b"+re.escape(c[k])+r"\b",text) is not None,"Declared "+k+": "+c[k])
             expected=c.get("juce_tag");found=tag_from_cmake(text)
@@ -89,7 +98,7 @@ def doctor(project,juce=None,build=None,revision=None):
         except (OSError,ValueError) as e:check("cache",False,str(e))
     else:check("cache",False,"Supply existing offline CMake cache; doctor does not configure or download")
     for tool in ("cmake",):check("tool-"+tool,shutil.which(tool) is not None,tool+" available")
-    return {"repository":c["repository"],"mode":c["mode"],"profile":c.get("profile"),"ready":not findings,"checks":checks,"findings":findings,
+    return {"repository":c["repository"],"mode":c["mode"],"profile":c.get("profile"),"audit_options":{k:c[k] for k in ("preset_protocol","rack_protocol","extended","save_test") if k in c},"ready":not findings,"checks":checks,"findings":findings,
             "native_verified":False,"host_validation":"not performed","scope":"Static preflight only; local archive checksums, transitive dependency pins, real build, capture and inspection remain required."}
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--project",type=Path,required=True);p.add_argument("--juce",type=Path);p.add_argument("--build",type=Path);p.add_argument("--output",type=Path);a=p.parse_args(argv)

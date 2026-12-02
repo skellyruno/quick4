@@ -77,8 +77,8 @@ def validate(root,job):
     if type(jobs)is not int or not 1<=jobs<=16:raise ValueError("Invalid parallel job count")
     for flag in ("save_test","extended"):
         if type(job.get(flag,False))is not bool:raise ValueError("Expected boolean "+flag)
-    audit_profile(plugin,job.get("extended",False),job.get("preset_protocol","current"))
-    if job.get("save_test") and not PROFILES[plugin]["save_check"]:raise ValueError("Save test unavailable")
+    profile=audit_profile(plugin,job.get("extended",False),job.get("preset_protocol","current"),job.get("rack_protocol","current"))
+    if job.get("save_test") and not profile["save_check"]:raise ValueError("Save test unavailable")
     if not shutil.which("cmake"):raise ValueError("CMake unavailable")
     return source,build,juce,marker,renderer,values
 
@@ -102,7 +102,7 @@ def execute(root,job,out):
         if not renderer.is_file():raise RuntimeError("Native build did not produce expected renderer")
         result["renderer_sha256"]=sha(renderer)
         baseline=resolve(root,job["baseline"]) if job.get("baseline") else None
-        code=audit(SimpleNamespace(plugin=job["plugin"],renderer=renderer,output=out/"native",commit_file=marker,renderer_sha256=result["renderer_sha256"],origin="local-build",extended=job.get("extended",False),preset_protocol=job.get("preset_protocol","current"),save_test=job.get("save_test",False),timeout=job.get("renderer_timeout",240),baseline=baseline))
+        code=audit(SimpleNamespace(plugin=job["plugin"],renderer=renderer,output=out/"native",commit_file=marker,renderer_sha256=result["renderer_sha256"],origin="local-build",extended=job.get("extended",False),preset_protocol=job.get("preset_protocol","current"),rack_protocol=job.get("rack_protocol","current"),save_test=job.get("save_test",False),timeout=job.get("renderer_timeout",240),baseline=baseline))
         result["audit_exit_code"]=code
         if code:raise RuntimeError("Native audit failed; inspect native evidence")
         validate(root,job)
