@@ -80,7 +80,7 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     folder=Path(folder)
     if not 0<=fraction_limit<=1: raise ValueError("Invalid change fraction limit")
     scenes=scene_files(folder)
-    if not scenes: raise ValueError("No native PNG scenes in selected directory")
+    if not scenes and not any((folder/n).is_file() for n in ("stress-review.json","leak-review.json")): raise ValueError("No native PNG scenes or diagnostic reports in selected directory")
     reference={p.name:p for p in scene_files(baseline)} if baseline else {}
     output={"folder":str(folder.resolve()),"visual_review":"required","scenes":[],"sequences":[],
             "native_checks":None,"warnings":[],"baseline":str(baseline) if baseline else None}
@@ -119,10 +119,12 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
         provenance=output.get("capture_provenance",{})
         if provenance.get("source_commit") and native.get("source_commit") and provenance["source_commit"]!=native["source_commit"]:
             output["warnings"].append("Native checks and screenshot provenance refer to different source commits")
-    else: output["warnings"].append("Native quality checks not supplied by renderer")
+    elif not any((folder/n).is_file() for n in ("stress-review.json","leak-review.json")): output["warnings"].append("Native quality checks not supplied by renderer")
     output["stress_review"]=read_json(folder/"stress-review.json") if (folder/"stress-review.json").is_file() else None
     if output["stress_review"] and output["stress_review"].get("passed") is not True:
         output["warnings"].append("Sustained native playback stress gate failed")
+    output["leak_review"]=read_json(folder/"leak-review.json") if (folder/"leak-review.json").is_file() else None
+    if output["leak_review"] and output["leak_review"].get("passed") is not True:output["warnings"].append("Allocation-level sanitizer audit failed or inconclusive")
     output["process_monitors"]={}
     for name in ("process-monitor.json","save-monitor.json","monitor.json"):
         if (folder/name).is_file(): output["process_monitors"][name]=read_json(folder/name)
@@ -136,7 +138,7 @@ def report_summary(report):
     if not report["warnings"]: lines.append("No structural warnings. Manual visual review remains required.")
     native=report.get("native_checks") or {}
     lines.extend(["","NATIVE CHECKS"])
-    if not native: lines.append("Native quality checks were not supplied by this renderer.")
+    if not native: lines.append("No layout/preset assertions in this diagnostic report." if report.get("stress_review") or report.get("leak_review") else "Native quality checks were not supplied by this renderer.")
     for name,row in native.items():
         if not name.startswith(("menu","presets","performance","layout")) or not isinstance(row,dict): continue
         label=name.replace("_"," ").title()
@@ -164,10 +166,24 @@ def report_summary(report):
         lines.append(f"Callback P95 {row.get('p95_us',0):.1f} µs  |  maximum {row.get('max_us',0):.1f} µs")
         lines.append(f"Budget misses {row.get('deadline_misses','—')}/{row.get('blocks','—')}  |  late wakes {row.get('late_wakeups','—')}")
         lines.append(f"Editor opens/closes {row.get('editor_opens','—')}/{row.get('editor_closes','—')}  |  nonfinite samples {row.get('nonfinite_samples','—')}")
+        if row.get("thread_cpu_available"):
+            lines.append(f"Audio-thread CPU P95 {row.get('cpu_p95_us',0):.1f} µs  |  max {row.get('cpu_max_us',0):.1f} µs")
+            lines.append(f"CPU budget misses {row.get('cpu_budget_misses',0)}  |  wall-only {row.get('wall_only_budget_misses',0)}  |  GUI overlap {row.get('gui_operation_budget_misses',0)}")
+        lines.append(f"Editor: {row.get('editor_mode','cycle')}  |  rack: {row.get('rack_variant','full')}")
+        for event in row.get("overrun_events",[])[:5]:
+            lines.append(f"  Block {event['block']}: wall {event['wall_us']:.1f} µs, CPU {event['cpu_us']:.1f} µs")
         memory=stress.get("memory") or {}
         lines.append("RSS: "+str(memory.get("status","unverified")))
         if isinstance(memory.get("delta_mib"),(float,int)):lines.append(f"Median RSS change {memory['delta_mib']:+.2f} MiB")
         lines.extend([str(stress.get("build_note","Compiler optimization not declared")), "Source: "+str(stress.get("source_commit","unverified")), "Paced synthetic audio; not real-time DAW playback or leak certification."])
+    leak=report.get("leak_review")
+    if leak:
+        lines.extend(["","ALLOCATION-LEVEL AUDIT","PASS" if leak.get("passed") else "FINDING"])
+        for name,row in leak.get("controls",{}).items():lines.append(f"Control {name}: {row.get('status','unknown')}")
+        result=leak.get("native") or {}
+        lines.append("Native process: "+str(result.get("status","unverified")))
+        if result.get("bytes") is not None:lines.append(f"Reported {result['bytes']} bytes in {result.get('allocations','?')} allocations")
+        lines.append(str(leak.get("scope","Sanitizer coverage limited")))
     lines.extend(["","ANIMATION SEQUENCES"])
     for s in report["sequences"]:
         lines.append(f"{s['name']}  |  {s['frames']} frames  |  {s['unchanged_transitions']} unchanged transitions"
@@ -175,8 +191,10 @@ def report_summary(report):
     if not report["sequences"]: lines.append("No sequence manifest.")
     for name,m in report.get("process_monitors",{}).items():
         lines.append(f"{name}  |  {m['elapsed_s']:.2f} s  |  peak sampled RSS {m['peak_sampled_rss_sum_bytes']/1048576:.1f} MiB  |  observed CPU {m['observed_cpu_s']:.2f} s")
-    lines.extend(["","PROVENANCE & LIMITATIONS",str(native.get("build_note","No native build details supplied.")),
-                  "Source: "+str(native.get("source_commit",report.get("capture_provenance",{}).get("source_commit","unverified"))),
+    diagnostic=stress or leak or {}
+    provenance=native or diagnostic or report.get("capture_provenance",{})
+    lines.extend(["","PROVENANCE & LIMITATIONS",str(provenance.get("build_note","Compiler settings not supplied in this report.")),
+                  "Source marker: "+str(provenance.get("source_commit","unverified")),
                   "Offline callback timing is not real-time DAW CPU. Capture timing is not display FPS.",
                   "Manual visual review, physical host checks and release verification remain separate."])
     return "\n".join(lines)

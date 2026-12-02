@@ -22,7 +22,7 @@ struct Poll final : Timer {std::function<void()> f;void timerCallback()override{
 int main(int argc,char** argv){
     if(argc<3)return 2; ScopedJuceInitialiser_GUI gui; const String mode(argv[1]); const File out(String::fromUTF8(argv[2]));
     if(!out.isDirectory())return 2;
-    if(mode=="stress")return argc==7?stressRun(out,String(argv[3]).getIntValue(),String(argv[4]).getIntValue(),String(argv[5]).getIntValue(),String(argv[6]).getIntValue()):2;
+    if(mode=="stress")return (argc>=7&&argc<=9)?stressRun(out,String(argv[3]).getIntValue(),String(argv[4]).getIntValue(),String(argv[5]).getIntValue(),String(argv[6]).getIntValue(),argc>=8?String(argv[7]):String("cycle"),argc==9?String(argv[8]):String("full")):2;
     auto p=std::make_unique<SkellierProcessor>(); p->prepareToPlay(48000.,512);
     if(mode=="export" || mode=="restore") {
         if(argc!=4)return 2;

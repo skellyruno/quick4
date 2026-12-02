@@ -26,12 +26,14 @@ def main(argv=None):
     p.add_argument("--binary",type=Path,required=True);p.add_argument("--commit-file",type=Path,required=True);p.add_argument("--sha256",required=True);p.add_argument("--output",type=Path,required=True)
     p.add_argument("--seconds",type=int,default=30);p.add_argument("--rate",type=int,default=48000);p.add_argument("--block",type=int,default=512);p.add_argument("--instances",type=int,default=2)
     p.add_argument("--build-note",default="Compiler optimization not declared")
+    p.add_argument("--editor-mode",choices=["cycle","static","none"],default="cycle")
+    p.add_argument("--rack-variant",choices=["full","without-tune"],default="full",help="Diagnostic-only rack ablation; never a preset change")
     a=p.parse_args(argv)
     try:
         if not 3<=a.seconds<=1800 or not 44100<=a.rate<=192000 or not 32<=a.block<=2048 or not 1<=a.instances<=4:raise ValueError("Invalid stress configuration")
         binary=a.binary.resolve();out=a.output.resolve();prov=identity(binary,a.commit_file,a.sha256);out.mkdir(parents=True,exist_ok=False)
         with tempfile.TemporaryDirectory(prefix="quick4-stress-") as temp:
-            monitor=run_monitored([*prefix(),binary,"stress",out,str(a.seconds),str(a.rate),str(a.block),str(a.instances)],out/"native.log",out/"monitor.json",timeout=a.seconds*3+90,env=isolated_env(Path(temp)),cwd=temp)
+            monitor=run_monitored([*prefix(),binary,"stress",out,str(a.seconds),str(a.rate),str(a.block),str(a.instances),a.editor_mode,a.rack_variant],out/"native.log",out/"monitor.json",timeout=a.seconds*3+90,env=isolated_env(Path(temp)),cwd=temp)
         native=json.loads((out/"stress.json").read_text()) if (out/"stress.json").exists() else None
         result={**prov,"build_note":a.build_note,"native":native,"memory":growth(monitor["samples"]),"exit_code":monitor["exit_code"],"timed_out":monitor["timed_out"],"host_validation":"not performed","visual_review":"required"}
         result["passed"]=bool(native and native.get("passed") is True and not monitor["timed_out"] and monitor["exit_code"]==0 and result["memory"]["status"]!="growth-candidate")

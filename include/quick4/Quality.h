@@ -33,7 +33,7 @@ struct Target {
 struct LayoutPair { juce::String first, second; };
 inline juce::var inspectLayout(juce::Component& root, const std::vector<Target>& targets,
                               const std::vector<LayoutPair>& nonOverlapping = {}) {
-    auto report = object(); juce::Array<juce::var> rows, issues;
+    auto report = object(); juce::Array<juce::var> rows, issues, assertions;
     struct Bounds { juce::Rectangle<int> full, visible; bool shown; };
     std::map<juce::String, Bounds> bounds;
     const auto issue = [&](const char* kind, const juce::String& id, const juce::String& detail,
@@ -55,11 +55,12 @@ inline juce::var inspectLayout(juce::Component& root, const std::vector<Target>&
         }
         bounds.emplace(t.id, Bounds{full,visible,shown});
         auto row = object(); put(row,"id",t.id); put(row,"bounds",rect(full)); put(row,"visible_bounds",rect(visible));
-        put(row,"visible",shown); put(row,"painted_region",t.painted); rows.add(row);
+        put(row,"visible",shown); put(row,"painted_region",t.painted); put(row,"allow_clipped",t.allowClipped); rows.add(row);
         if (shown && (full.isEmpty() || (!t.allowClipped && visible != full)))
             issue("clipping",t.id,"Control is zero-size or extends beyond visible ancestor bounds",full);
     }
     for (const auto& pair : nonOverlapping) {
+        juce::Array<juce::var> ids; ids.add(pair.first); ids.add(pair.second); assertions.add(juce::var(ids));
         auto a = bounds.find(pair.first), b = bounds.find(pair.second);
         if (pair.first == pair.second || a == bounds.end() || b == bounds.end()) {
             issue("invalid-pair",pair.first+" / "+pair.second,"Unresolved overlap assertion"); continue;
@@ -69,7 +70,7 @@ inline juce::var inspectLayout(juce::Component& root, const std::vector<Target>&
             if (!overlap.isEmpty()) issue("overlap",pair.first+" / "+pair.second,"Declared disjoint controls intersect",overlap);
         }
     }
-    put(report,"targets",juce::var(rows)); put(report,"issues",juce::var(issues));
+    put(report,"targets",juce::var(rows)); put(report,"overlap_assertions",juce::var(assertions)); put(report,"issues",juce::var(issues));
     put(report,"passed",issues.isEmpty()); return report;
 }
 // Exercise actual ComboBox notification path. This is semantic selection, not OS pointer navigation.

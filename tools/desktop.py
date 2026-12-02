@@ -52,8 +52,8 @@ class Desktop(tk.Tk):
         for t,n in [(self.review_tab,"01  Evidence review"),(self.capture_tab,"02  Native capture"),(self.audit_tab,"03  Skell audit"),(self.metrics_tab,"04  Test results")]: self.tabs.add(t,text=n)
         self.make_review(); self.make_capture(); self.make_audit(); self.make_metrics()
         self.protocol("WM_DELETE_WINDOW",self.close)
-        self.after(100,self.poll)
-        if initial: self.after(100,self.refresh)
+        self._poll_id=self.after(100,self.poll)
+        self._initial_id=self.after(100,self.refresh) if initial else None
     def path_row(self,parent,label,var,chooser,row):
         ttk.Label(parent,text=label).grid(row=row,column=0,sticky="w",padx=(0,10),pady=2)
         ttk.Entry(parent,textvariable=var).grid(row=row,column=1,sticky="ew",pady=2)
@@ -179,7 +179,8 @@ class Desktop(tk.Tk):
         threading.Thread(target=job,daemon=True).start()
     def install_report(self,r):
         self.report=r; self.scenes.delete(*self.scenes.get_children())
-        self.sequence=None; self.current_path=None
+        self.sequence=None; self.current_path=None; self.photo=None; self.canvas.delete("all")
+        self.scrub.state(["disabled"]); self.frame_label.configure(text="Animation: select a sequence"); self.image_label.configure(text="No native scene in this report")
         for i,s in enumerate(r["scenes"]):
             c=s.get("comparison")
             state="Flat" if s["flat"] else "Changed" if c and (not c["same_size"] or c.get("changed_fraction",0)>.01) else "Review"
@@ -190,6 +191,7 @@ class Desktop(tk.Tk):
         self.write(self.metrics,report_summary(r),True)
         if r["scenes"]:
             self.scenes.selection_set("s0"); self.show_selected()
+        if not r["scenes"] and not r["sequences"]:self.tabs.select(self.metrics_tab)
         self.status.set("Evidence loaded • not a release approval")
     def show_selected(self,_=None):
         selected=self.scenes.selection()
@@ -289,7 +291,13 @@ class Desktop(tk.Tk):
                 code,folder=value
                 if code==0: self.folder.set(folder); self.tabs.select(self.review_tab); self.refresh()
                 else: self.status.set(f"Capture failed • exit {code}; see build log")
-        self.after(100,self.poll)
+        self._poll_id=self.after(100,self.poll)
+    def destroy(self):
+        for token in (getattr(self,"_poll_id",None),getattr(self,"_initial_id",None)):
+            if token:
+                try:self.after_cancel(token)
+                except tk.TclError:pass
+        super().destroy()
     def close(self):
         if self.busy: messagebox.showinfo("Quick4","A local job is running. Close after it completes."); return
         self.destroy()

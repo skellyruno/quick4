@@ -31,6 +31,15 @@ def evaluate(baseline,candidate,plan):
     missing=coverage(before)-coverage(after)
     hidden={(k,t["id"]) for k,v in after.items() if k.startswith(("layout","semantic")) and isinstance(v,dict) for t in v.get("targets",[]) if t.get("visible") is False} & {(k,t["id"]) for k,v in before.items() if k.startswith(("layout","semantic")) and isinstance(v,dict) for t in v.get("targets",[]) if t.get("visible") is True}
     removed=targets(before)-targets(after)
+    def assertions(report):
+        return {(k,*sorted(pair)) for k,v in report.items() if k.startswith("layout") and isinstance(v,dict) for pair in v.get("overlap_assertions",[])}
+    lost_assertions=assertions(before)-assertions(after)
+    def relaxed(report):
+        return {(k,t["id"]) for k,v in report.items() if k.startswith("layout") and isinstance(v,dict) for t in v.get("targets",[]) if t.get("allow_clipped") is True}
+    relaxed_targets=relaxed(after)-relaxed(before)
+    contract_complete=all("overlap_assertions" in v for report in (before,after) for k,v in report.items() if k.startswith("layout") and isinstance(v,dict))
+    # Legacy manifests never recorded assertion identities. They cannot attest strict coverage.
+    strict_missing=plan.get("require_contract",False) and not contract_complete
     changes=[]; failures=[]
     for entry in plan["scenes"]:
         name=entry["file"];limit=entry["max_changed_fraction"]
@@ -40,8 +49,8 @@ def evaluate(baseline,candidate,plan):
         if not c["same_size"] or c.get("changed_fraction",1)>limit:failures.append(name)
     if not changes:raise ValueError("Require real paired scene captures")
     unresolved=expected&new;introduced=new-old
-    passed=not (unresolved or introduced or missing or removed or hidden or failures)
-    return {"passed":passed,"resolved":sorted(expected-new),"unresolved":sorted(unresolved),"new_findings":sorted(introduced),"missing_checks":sorted(missing),"removed_targets":sorted(removed),"newly_hidden_targets":sorted(hidden),"image_budget_failures":failures,"comparisons":changes,"visual_review":"required","release_approval":False}
+    passed=not (unresolved or introduced or missing or removed or hidden or lost_assertions or relaxed_targets or strict_missing or failures)
+    return {"passed":passed,"resolved":sorted(expected-new),"unresolved":sorted(unresolved),"new_findings":sorted(introduced),"missing_checks":sorted(missing),"removed_targets":sorted(removed),"newly_hidden_targets":sorted(hidden),"lost_overlap_assertions":sorted(lost_assertions),"relaxed_clipping_targets":sorted(relaxed_targets),"contract_complete":contract_complete,"strict_contract_missing":strict_missing,"image_budget_failures":failures,"comparisons":changes,"visual_review":"required","release_approval":False}
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--baseline",type=Path,required=True);p.add_argument("--candidate",type=Path,required=True);p.add_argument("--plan",type=Path,required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args(argv)
     try:
