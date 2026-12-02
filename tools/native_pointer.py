@@ -14,6 +14,9 @@ class Pointer:
         self.x=c.CDLL("libX11.so.6"); self.t=c.CDLL("libXtst.so.6")
         self.x.XOpenDisplay.argtypes=[c.c_char_p]; self.x.XOpenDisplay.restype=c.c_void_p
         self.x.XCloseDisplay.argtypes=[c.c_void_p]; self.x.XFlush.argtypes=[c.c_void_p]
+        self.x.XStringToKeysym.argtypes=[c.c_char_p]; self.x.XStringToKeysym.restype=c.c_ulong
+        self.x.XKeysymToKeycode.argtypes=[c.c_void_p,c.c_ulong]; self.x.XKeysymToKeycode.restype=c.c_uint
+        self.t.XTestFakeKeyEvent.argtypes=[c.c_void_p,c.c_uint,c.c_int,c.c_ulong]
         self.x.XDefaultScreen.argtypes=[c.c_void_p]; self.x.XDefaultScreen.restype=c.c_int
         self.x.XDisplayWidth.argtypes=[c.c_void_p,c.c_int]; self.x.XDisplayHeight.argtypes=[c.c_void_p,c.c_int]
         self.t.XTestFakeMotionEvent.argtypes=[c.c_void_p,c.c_int,c.c_int,c.c_int,c.c_ulong]
@@ -37,5 +40,12 @@ class Pointer:
         self.x.XFlush(self.d);time.sleep(.04)
         if not self.t.XTestFakeButtonEvent(self.d,button,0,0):raise RuntimeError("XTest release failed")
         self.x.XFlush(self.d);time.sleep(settle)
+    def key(self,name):
+        if not self.d or name not in ("Escape","Return","Tab"): raise ValueError("Unsupported test key")
+        key=self.x.XKeysymToKeycode(self.d,self.x.XStringToKeysym(name.encode("ascii")))
+        if not key: raise RuntimeError("X11 keycode unavailable")
+        for down in (1,0):
+            if not self.t.XTestFakeKeyEvent(self.d,key,down,0): raise RuntimeError("XTest key failed")
+            self.x.XFlush(self.d);time.sleep(.05)
     def screenshot(self,path):
         with Path(path).open("xb") as f: ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(f,format="PNG")
