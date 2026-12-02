@@ -19,7 +19,7 @@ class NativeCaptureTests(unittest.TestCase):
             root = Path(tmp)
             project = root / "plugin"
             project.mkdir()
-            (project/"CMakeLists.txt").write_text("FetchContent_Declare(JUCE GIT_TAG 8.0.15)")
+            (project/"CMakeLists.txt").write_text("FetchContent_Declare(JUCE GIT_TAG 8.0.15)\nFetchContent_Declare(OTHER GIT_TAG 1.2.3)")
             juce = root/"8.0.15"
             juce.mkdir()
             (juce/"CMakeLists.txt").write_text("project(JUCE VERSION 8.0.15 LANGUAGES C CXX)")

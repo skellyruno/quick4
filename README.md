@@ -19,3 +19,6 @@ This uses the upstream snapshot executable and its five scenes. The upstream too
 
 ## Evidence
 `python -m unittest discover -s tests -v` checks adapter logic with synthetic PNG fixtures only (not UI evidence). The CI job runs Python tests only, never generates screenshots. Inspect every actual PNG, fix defects and recapture; a structural PASS never constitutes visual approval. Native Windows VST3, FL Studio, performance, animation sequences and per-plugin rollout are still independent work.
+
+## Dependency recovery
+The pinned source-cache workflow packages only the original public JUCE source and its licenses, not third-party plugin code, binaries, screenshots, or private dependencies. Download the artifact, verify SHA256SUMS and DEPENDENCIES, then extract the archive into a dedicated directory and use --juce <directory>/juce. Linux development headers (including ALSA, FreeType, Xrandr, Xinerama, Xcursor, OpenGL and related requirements) must be installed separately for the actual host distribution. Do not replace core system libraries or DNS settings with a foreign overlay.

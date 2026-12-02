@@ -28,7 +28,8 @@ def juce_version(path):
 
 def project_pin(project):
     text = (Path(project) / "CMakeLists.txt").read_text(encoding="utf-8")
-    pins = set(re.findall(r"\bGIT_TAG\s+[\"']?(?:refs/tags/|v)?(\d+\.\d+\.\d+)\b", text))
+    declarations = re.findall(r"\bFetchContent_Declare\s*\(\s*JUCE\b([^)]*)\)", text, re.I | re.S)
+    pins = {pin for declaration in declarations for pin in re.findall(r"\bGIT_TAG\s+[\"']?(?:refs/tags/|v)?(\d+\.\d+\.\d+)\b", declaration, re.I)}
     # Multi-dependency CMake files can be ambiguous: do not guess.
     return next(iter(pins)) if len(pins) == 1 else None
 
@@ -39,7 +40,7 @@ def select_juce(project, explicit, cache, required):
     required = required or detected
     if not required:
         raise ValueError("Pass --juce-version for ambiguous or indirect dependency pins")
-    root = Path(explicit) if explicit else Path(cache) / required
+    root = Path(explicit).expanduser() if explicit else Path(cache).expanduser() / required
     if juce_version(root) != required:
         raise ValueError(f"JUCE version mismatch: expected {required}, found {juce_version(root)} at {root}")
     return root.resolve(), required
