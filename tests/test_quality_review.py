@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from PIL import Image, ImageDraw
-from tools.quality_review import compare_images, analyze_sequence, review
+from tools.quality_review import compare_images, analyze_sequence, review, report_summary
 
 def png(path, changed=False, size=(64,64)):
     img=Image.new("RGB",size,(20,30,40))
@@ -49,6 +49,8 @@ class ReviewTests(unittest.TestCase):
             (root/"quality-native.json").write_text(json.dumps({"source_commit":"b","performance_two_instances":{"passed":False,"samples_above_full_scale":3}}))
             report=review(root)
             self.assertEqual(len(report["warnings"]),3)
+            self.assertIn("different source commits",report_summary(report))
+            self.assertIn("FINDING",report_summary(report))
     def test_flat_frame(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); Image.new("RGB",(64,64)).save(root/"blank.png")

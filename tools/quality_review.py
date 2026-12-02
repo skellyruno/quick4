@@ -123,6 +123,44 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     output["status"]="review-required"
     return output
 
+def report_summary(report):
+    """Concise evidence summary; retain complete JSON for exported forensic details."""
+    lines=["REVIEW FINDINGS"]
+    lines.extend("• "+w for w in report["warnings"])
+    if not report["warnings"]: lines.append("No structural warnings. Manual visual review remains required.")
+    native=report.get("native_checks") or {}
+    lines.extend(["","NATIVE CHECKS"])
+    if not native: lines.append("Native quality checks were not supplied by this renderer.")
+    for name,row in native.items():
+        if not name.startswith(("menu","presets","performance","layout")) or not isinstance(row,dict): continue
+        label=name.replace("_"," ").title()
+        status="PASS" if row.get("passed") is True else "FINDING" if row.get("passed") is False else "UNVERIFIED"
+        detail=""
+        if name.startswith("layout"):
+            detail=f"{len(row.get('targets',[]))} targets  |  {len(row.get('issues',[]))} issues"
+        elif name.startswith("menu"):
+            detail=f"{row.get('assertions','—')} assertions"
+        elif name.startswith("presets"):
+            detail=f"{row.get('parameter_count','—')} parameters  |  max recall error {row.get('max_normalized_error','—')}"
+        elif name.startswith("performance") and isinstance(row.get("p95_us"),(int,float)):
+            detail=(f"{row.get('instances','—')} instance(s)  |  {row.get('sample_rate','—')} Hz / {row.get('block_size','—')} samples"
+                    f"\n    P95 {row['p95_us']:.1f} µs  |  P99 {row.get('p99_us',0):.1f} µs  |  max {row.get('max_us',0):.1f} µs"
+                    f"\n    Deadline misses {row.get('deadline_misses','—')}/{row.get('blocks','—')}  |  nonfinite {row.get('nonfinite_samples','—')}")
+        lines.append(f"{status}  •  {label}   {detail}")
+        for issue in row.get("issues",[]):
+            lines.append(f"    {issue.get('kind','Issue')}: {issue.get('id','')}  {issue.get('rect','')}")
+        for error in row.get("errors",[]): lines.append("    "+str(error))
+    lines.extend(["","ANIMATION SEQUENCES"])
+    for s in report["sequences"]:
+        lines.append(f"{s['name']}  |  {s['frames']} frames  |  {s['unchanged_transitions']} unchanged transitions"
+                     f"\n    Longest capture gap {s['max_capture_gap_ms']:.1f} ms; {s['long_capture_gaps']} above threshold")
+    if not report["sequences"]: lines.append("No sequence manifest.")
+    lines.extend(["","PROVENANCE & LIMITATIONS",str(native.get("build_note","No native build details supplied.")),
+                  "Source: "+str(native.get("source_commit",report.get("capture_provenance",{}).get("source_commit","unverified"))),
+                  "Offline callback timing is not real-time DAW CPU. Capture timing is not display FPS.",
+                  "Manual visual review, physical host checks and release verification remain separate."])
+    return "\n".join(lines)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("folder",type=Path); p.add_argument("--baseline",type=Path)

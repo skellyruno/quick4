@@ -1,6 +1,7 @@
 """Quick4 local control center. Launch: python -m tools.desktop"""
 from __future__ import annotations
 import json
+from datetime import datetime
 import queue
 import subprocess
 import sys
@@ -9,7 +10,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import ImageTk
-from tools.quality_review import review, load_image, scene_files
+from tools.quality_review import review, load_image, report_summary
 from tools.quick4_projects import PROJECTS
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -33,6 +34,8 @@ class Desktop(tk.Tk):
         self.style.configure("Treeview",background=PANEL,fieldbackground=PANEL,foreground=INK,rowheight=27)
         self.style.map("Treeview",background=[("selected","#415949")])
         self.style.configure("TNotebook",background=BG,borderwidth=0)
+        self.style.configure("Vertical.TScrollbar",background="#465049",troughcolor="#20252b",arrowcolor=INK)
+        self.style.configure("Horizontal.TScrollbar",background="#465049",troughcolor="#20252b",arrowcolor=INK)
         self.style.configure("TNotebook.Tab",padding=(16,8),background=PANEL,foreground=DIM)
         self.style.map("TNotebook.Tab",background=[("selected","#415949"),("active","#303c36")],foreground=[("selected",INK),("active",INK)])
         self.events=queue.Queue(); self.busy=False; self.report=None; self.photo=None
@@ -95,7 +98,7 @@ class Desktop(tk.Tk):
         modes=["External • RackStrip","External • manifest"]+sorted(PROJECTS)
         mode=ttk.Combobox(fields,textvariable=self.mode,values=modes,state="readonly"); mode.grid(row=0,column=1,sticky="ew"); mode.bind("<<ComboboxSelected>>",lambda _:self.profile_defaults())
         for i,(key,label) in enumerate([("project","Source checkout"),("juce","JUCE source"),("build","Build cache"),("output","New evidence folder"),("core","SkellCore (if needed)")],1):
-            self.path_row(fields,label,self.inputs[key],filedialog.askdirectory,i)
+            self.path_row(fields,label,self.inputs[key],self.choose_output if key=="output" else filedialog.askdirectory,i)
         advanced=ttk.Frame(f); advanced.pack(fill="x",pady=(0,6))
         advanced.columnconfigure(1,weight=1); advanced.columnconfigure(3,weight=1)
         for i,(key,label) in enumerate([("version","JUCE version"),("target","CMake target"),("option","Enable option"),("scenes","Scenes (comma-separated)"),("defines","Defines (separate with ;)")]):
@@ -104,8 +107,11 @@ class Desktop(tk.Tk):
             ttk.Entry(advanced,textvariable=self.inputs[key]).grid(row=row,column=col+1,columnspan=3 if i==4 else 1,sticky="ew",padx=(0,8),pady=2)
         self.profile_defaults()
         self.run_button=ttk.Button(f,text="Build & capture",command=self.run_capture); self.run_button.pack(side="bottom",anchor="e",pady=(4,0))
-        self.log=tk.Text(f,height=3,bg="#101215",fg=INK,insertbackground=INK,wrap="word",font=("TkFixedFont",10),state="disabled")
+        self.log=tk.Text(f,height=3,bg="#101215",fg=INK,insertbackground=INK,wrap="word",font=("TkFixedFont",10),relief="flat",highlightthickness=1,highlightbackground="#373e45",padx=7,pady=5,state="disabled")
         self.log.pack(fill="both",expand=True,pady=(4,0))
+    def choose_output(self):
+        parent=filedialog.askdirectory(title="Choose the parent folder for a new capture run")
+        return str(Path(parent)/datetime.now().strftime("quick4-%Y%m%d-%H%M%S-%f")) if parent else ""
     def profile_defaults(self):
         m=self.mode.get(); item=PROJECTS.get(m)
         self.inputs["target"].set(item["target"] if item else "Snapshot" if m.endswith("RackStrip") else "")
@@ -113,7 +119,7 @@ class Desktop(tk.Tk):
         self.inputs["version"].set("8.0.15" if m.endswith("RackStrip") else "")
     def make_metrics(self):
         ttk.Label(self.metrics_tab,text="Native checks & review findings",font=("Segoe UI",16,"bold")).pack(anchor="w",pady=(0,10))
-        self.metrics=tk.Text(self.metrics_tab,bg=PANEL,fg=INK,wrap="word",font=("TkFixedFont",10),state="disabled")
+        self.metrics=tk.Text(self.metrics_tab,bg=PANEL,fg=INK,wrap="word",font=("Segoe UI",11),padx=14,pady=12,spacing3=3,relief="flat",highlightthickness=0,state="disabled")
         scroll=ttk.Scrollbar(self.metrics_tab,orient="vertical",command=self.metrics.yview); scroll.pack(side="right",fill="y"); self.metrics.configure(yscrollcommand=scroll.set)
         self.metrics.pack(fill="both",expand=True)
     def write(self,widget,text,clear=False):
@@ -140,11 +146,7 @@ class Desktop(tk.Tk):
         for i,s in enumerate(r["sequences"]):
             self.scenes.insert("","end",iid=f"a{i}",text=s["name"],values=(f"{s['frames']} frames",))
         self.summary.set(f"{len(r['scenes'])} scenes  •  {len(r['warnings'])} findings  •  Review required")
-        native=r.get("native_checks")
-        lines=["REVIEW FINDINGS",*(r["warnings"] or ["No structural warnings; manual visual review remains required."]), "", "NATIVE TEST RESULTS",json.dumps(native,indent=2) if native else "Not provided by this renderer.", "", "ANIMATION REVIEW"]
-        for s in r["sequences"]:
-            lines.append(json.dumps({k:v for k,v in s.items() if k!="transitions"},indent=2))
-        self.write(self.metrics,"\n".join(lines),True)
+        self.write(self.metrics,report_summary(r),True)
         if r["scenes"]:
             self.scenes.selection_set("s0"); self.show_selected()
         self.status.set("Evidence loaded • not a release approval")
@@ -198,9 +200,11 @@ class Desktop(tk.Tk):
     def capture_command(self):
         v={k:x.get().strip() for k,x in self.inputs.items()}
         if not all(v[k] for k in ("project","juce","build","output")): raise ValueError("Set source, JUCE, build and output directories")
-        if Path(v["output"]).exists(): raise ValueError("Choose a new evidence directory")
+        if Path(v["output"]).expanduser().exists(): raise ValueError("Choose a new evidence directory")
+        v={k:str(Path(x).expanduser().resolve()) if k in ("project","juce","build","output","core") and x else x for k,x in v.items()}
         m=self.mode.get()
         if m in PROJECTS:
+            if not sys.platform.startswith("linux"): raise ValueError("Legacy registered project router requires Linux/Xvfb; use an external native renderer profile on Windows")
             cmd=[sys.executable,str(ROOT/"tools/quick4_projects.py"),"--plugin",m]
             if v["core"]: cmd+=["--skellcore",v["core"]]
         else:
