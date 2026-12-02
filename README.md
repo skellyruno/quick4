@@ -39,3 +39,6 @@ See [local discovery, native audio A/B and evidence gates](docs/ECOSYSTEM_GATES.
 
 ## Reference and performance control
 See [historical vault, matched performance and repair campaigns](docs/REFERENCE_AND_PERFORMANCE.md).
+
+## Repository-wide adoption
+See [the repository-local Quick4 standard](docs/REPOSITORY_STANDARD.md).
