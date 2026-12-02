@@ -2,7 +2,7 @@
 import sys
 def main():
     if len(sys.argv)>1 and sys.argv[1]=="--self-test":
-        from tools import desktop, native_capture, project_audit, process_monitor, quality_review, stress_session, repair_gate, leak_audit
+        from tools import desktop, native_capture, project_audit, process_monitor, quality_review, stress_session, repair_gate, leak_audit, repair_run, windows_pointer, host_session
         print("Quick4 modules imported");return 0
     if len(sys.argv)>2 and sys.argv[1]=="--quick4-tool":
         name=sys.argv[2]; args=sys.argv[3:]
@@ -16,6 +16,12 @@ def main():
             from tools.repair_gate import main as run
         elif name=="leak_audit":
             from tools.leak_audit import main as run
+        elif name=="repair_run":
+            from tools.repair_run import main as run
+        elif name=="windows_pointer":
+            from tools.windows_pointer import main as run
+        elif name=="host_session":
+            from tools.host_session import main as run
         else:raise SystemExit("Unsupported packaged tool")
         return run(args)
     from tools.desktop import Desktop
