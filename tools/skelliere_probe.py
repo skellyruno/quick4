@@ -1,8 +1,8 @@
 """Real native Skelliere pointer and historical-preset regression runner."""
 from __future__ import annotations
-import argparse, hashlib, json, os, re, subprocess, sys, tempfile, time
+import argparse, json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
-from PIL import ImageGrab, ImageStat
+from PIL import ImageGrab
 from tools.native_pointer import Pointer
 from tools.preset_library import compare
 from tools.project_audit import prefix, sha
@@ -47,14 +47,52 @@ def wait_state(out,process,condition,timeout=8):
         time.sleep(.1)
     raise TimeoutError(f'Native state timeout: {last}')
 
-def wait_painted(state,process,timeout=8):
-    x,y,w,h=state['editor']; deadline=time.monotonic()+timeout
+def has_native_paint(image):
+    # Require texture in every quadrant. A white expose rectangle or partially
+    # painted native peer must never count as a complete editor.
+    rgb=image.convert('RGB'); rgb.thumbnail((320,240))
+    w,h=rgb.size
+    if min(w,h)<32: return False
+    for row in range(2):
+        for col in range(2):
+            tile=rgb.crop((col*w//2+4,row*h//2+4,(col+1)*w//2-4,(row+1)*h//2-4))
+            if tile.convert('L').entropy()<3.0 or sum(n>4 for n in tile.quantize(colors=64).histogram())<16:return False
+    return True
+
+def wait_painted(out,process,timeout=20):
+    deadline=time.monotonic()+timeout; stable=0; previous=None
     while time.monotonic()<deadline:
         if process.poll() is not None: raise RuntimeError('Editor exited before painting')
-        im=ImageGrab.grab(bbox=(x,y,x+w,y+h),xdisplay=os.environ['DISPLAY']).convert('RGB')
-        if max(ImageStat.Stat(im).stddev)>8: return
-        time.sleep(.15)
-    raise TimeoutError('Native editor did not paint on private display')
+        try:
+            state=load(out/'state.json'); x,y,w,h=state['editor']; sx,sy,sw,sh=state['selector']
+            screen=ImageGrab.grab(xdisplay=os.environ['DISPLAY'])
+            valid=(w>=1000 and h>=650 and x>=0 and y>=0 and x+w<=screen.width and y+h<=screen.height
+                   and sw>0 and sh>0 and x<=sx and y<=sy and sx+sw<=x+w and sy+sh<=y+h
+                   and state.get('factory')==3 and state.get('selected')==4 and not state.get('popup'))
+            signature=(state['editor'],state['selector'])
+            if valid and has_native_paint(screen.crop((x,y,x+w,y+h))):
+                stable=stable+1 if signature==previous else 1
+                if stable>=3:return state,screen
+            else:stable=0
+            previous=signature
+        except (OSError,ValueError,KeyError):stable=0
+        time.sleep(.2)
+    raise TimeoutError('Native editor did not reach stable full-size paint on private display')
+
+
+def open_popup(ptr,out,proc,initial):
+    # A window manager may consume the first click to activate the native peer.
+    # Never retry a selection or a changed rack; retry only a no-op opening click.
+    for attempt in range(3):
+        state=load(out/'state.json')
+        if state.get('factory')!=initial['factory'] or state.get('selected')!=initial['selected']:
+            raise RuntimeError('Unexpected preset change while opening menu')
+        if state.get('popup'):return state
+        x,y,w,h=state['selector'];ptr.move(x+w-10,y+h//2);time.sleep(.35)
+        ptr.click(x+w-10,y+h//2,settle=.6)
+        try:return wait_state(out,proc,lambda s:bool(s.get('popup')),timeout=2.0)
+        except TimeoutError:pass
+    raise TimeoutError('Preset popup did not open after three unchanged-state clicks')
 
 def pointer_worker(binary,out):
     if not sys.platform.startswith('linux') or not os.environ.get('DISPLAY') or os.environ.get('QUICK4_PRIVATE_DISPLAY')!=os.environ['DISPLAY']:
@@ -62,20 +100,17 @@ def pointer_worker(binary,out):
     with tempfile.TemporaryDirectory(prefix='quick4-pointer-') as home, (out/'native.log').open('x') as log:
         proc=subprocess.Popen([str(binary),'pointer',str(out)],cwd=home,env=isolated_env(Path(home)),stdout=log,stderr=subprocess.STDOUT)
         try:
-            before=wait_state(out,proc,lambda s:s.get('factory')==3 and s.get('selected')==4 and s.get('selector',[0,0,0])[2]>0)
-            wait_painted(before,proc)
+            before,screen=wait_painted(out,proc)
+            with (out/'before.png').open('xb') as f:screen.save(f,format='PNG')
             with Pointer() as ptr:
-                ptr.screenshot(out/'before.png')
-                x,y,w,h=before['selector'];ptr.click(x+w-10,y+h//2,settle=.5)
-                popup=wait_state(out,proc,lambda s:bool(s.get('popup')))
+                popup=open_popup(ptr,out,proc,before)
                 ptr.screenshot(out/'popup.png')
                 # Escape is an OS keyboard event; assert that cancellation changed no preset.
                 ptr.key('Escape')
                 cancelled=wait_state(out,proc,lambda s:not s.get('popup'))
                 if cancelled['factory']!=3 or cancelled['selected']!=4:raise RuntimeError('Cancel changed selected preset')
                 ptr.screenshot(out/'cancelled.png')
-                ptr.click(x+w-10,y+h//2,settle=.5)
-                reopened=wait_state(out,proc,lambda s:bool(s.get('popup')))
+                reopened=open_popup(ptr,out,proc,cancelled)
                 px,py,pw,ph=reopened['popup'][0]['bounds']
                 if pw<500 or ph<100:raise RuntimeError('Unexpected preset popup geometry')
                 ptr.click(px+60,py+38,settle=.5)
