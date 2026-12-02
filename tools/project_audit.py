@@ -48,10 +48,33 @@ def verify_manifest(folder,profile):
     if not set(profile["aux_required"])<={r["file"] for r in auxiliary}: raise ValueError("Required actual menu/empty evidence missing")
     return list(found.values()),auxiliary
 
-def prefix():
+def prefix(window_manager=False):
     if sys.platform.startswith("linux"):
         if not shutil.which("xvfb-run"): raise ValueError("Linux needs Xvfb")
-        return ["xvfb-run","-a","-s","-screen 0 1920x1200x24"]
+        cmd=["xvfb-run","-a","-s","-screen 0 1920x1200x24"]
+        if not window_manager: return cmd
+        for binary in ("openbox","xprop","bash"):
+            if not shutil.which(binary): raise ValueError("Native dialog audit requires "+binary)
+        script=r"""
+set -euo pipefail
+openbox --sm-disable >&2 &
+wm=$!
+trap 'kill "$wm" 2>/dev/null || true' EXIT
+ready=0
+for i in $(seq 1 50); do
+    if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then
+        ready=1
+        break
+    fi
+    sleep .1
+done
+if [ "$ready" -ne 1 ]; then
+    echo 'Private X11 window manager did not become ready' >&2
+    exit 1
+fi
+"$@"
+"""
+        return cmd+["bash","-c",script,"quick4-wm"]
     if os.name=="nt": return []
     raise ValueError("Unsupported local renderer platform")
 
@@ -83,7 +106,7 @@ def audit(args):
             if args.save_test:
                 if not profile["save_check"]: raise ValueError("This profile has no separate save-dialog test")
                 capture=output/"managed-save-dialog.png"
-                save=run_monitored([*prefix(),binary,"--preset-save-test",capture],output/"save-test.log",output/"save-monitor.json",timeout=args.timeout,env=env,cwd=home)
+                save=run_monitored([*prefix(window_manager=True),binary,"--preset-save-test",capture],output/"save-test.log",output/"save-monitor.json",timeout=args.timeout,env=env,cwd=home)
                 if save["exit_code"] or save["timed_out"]: raise RuntimeError("Native preset-save test failed")
                 result["managed_save_dialog"]=png_info(capture)
             if sha(binary)!=actual: raise RuntimeError("Renderer changed during audit")

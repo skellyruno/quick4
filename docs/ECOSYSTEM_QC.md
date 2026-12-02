@@ -16,3 +16,5 @@ Use a verified Windows VST3 from the same commit, a disposable test project, and
 Windows packaging creates an experimental desktop executable via PyInstaller; the built executable must be launched on Windows separately for UI/DAW proof.
 
 The desktop's **Skell audit** tab exposes both registered profiles, a binary origin selector, expected binary hash, revision marker, optional baseline and separate Skelliere save test. Process-monitor data appears in Test results. Windows short-form paths are resolved in dependency tests before comparison.
+
+Linux named-preset dialog tests start a private Xvfb display with Openbox and verify the window manager before launching the renderer. The baseline renderer still uses the simpler offscreen display. This avoids X11 BadAtom failures without masking a plugin error.

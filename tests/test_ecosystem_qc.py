@@ -3,10 +3,19 @@ from pathlib import Path
 from tools.process_monitor import run_monitored
 from tools.preset_library import compare,record,check
 from tools.semantic_review import contrast,audit_text
-from tools.project_audit import verify_manifest
+from tools.project_audit import verify_manifest,prefix
+from unittest.mock import patch
 from PIL import Image,ImageDraw
 
 class IntegrationTests(unittest.TestCase):
+    def test_dialog_private_window_manager(self):
+        with patch("tools.project_audit.sys.platform","linux"), patch("tools.project_audit.shutil.which",return_value="/usr/bin/tool"):
+            self.assertEqual(prefix()[:2],["xvfb-run","-a"])
+            command=prefix(window_manager=True)
+            self.assertIn("openbox --sm-disable",command[-2])
+            self.assertIn('"$@"',command[-2])
+        with patch("tools.project_audit.sys.platform","linux"), patch("tools.project_audit.shutil.which",side_effect=lambda name: None if name=="openbox" else "/usr/bin/tool"):
+            with self.assertRaises(ValueError):prefix(window_manager=True)
     def test_monitor(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t);r=run_monitored([sys.executable,"-c","import time; print('ready'); time.sleep(.25)"],p/"log",p/"report",timeout=5,interval=.05)
