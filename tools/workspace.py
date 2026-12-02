@@ -6,7 +6,7 @@ No artifact is downloaded, no production plugin is installed, no host is driven.
 from __future__ import annotations
 import argparse, json, math, os, re, sys, tempfile, time
 from pathlib import Path
-from tools.project_audit import PROFILES, sha
+from tools.project_audit import PROFILES, sha, audit_profile, PRESET_PROTOCOLS
 from tools.process_monitor import run_monitored
 from tools.cached_build import validate as validate_build
 
@@ -81,6 +81,9 @@ def prepare(root,job,out):
         origin=job.get("origin")
         if origin not in ("local-build","artifact-replay"):raise ValueError("Declare binary origin")
         command+=["--plugin",plugin,"--renderer",str(binary),"--commit-file",str(marker),"--renderer-sha256",expected,"--origin",origin]
+        protocol=job.get("preset_protocol","current")
+        audit_profile(plugin,flag(job,"extended"),protocol)
+        if protocol!="current":command+=["--preset-protocol",protocol]
         if flag(job,"extended"):
             if plugin!="skell-preset-vst":raise ValueError("Extended audit is Preset-specific")
             command.append("--extended")
@@ -197,7 +200,7 @@ def run_suite(profile,output,only=()):
     atomic_json(manifest,summary)
     return summary
 
-def pin_audit(plugin,binary,marker,origin,*,extended=False,save_test=False,baseline=None,expected=None,job_id=None):
+def pin_audit(plugin,binary,marker,origin,*,extended=False,save_test=False,baseline=None,expected=None,job_id=None,preset_protocol="current"):
     binary,marker=binary.resolve(),marker.resolve()
     if plugin not in PROFILES or origin not in ("local-build","artifact-replay"):raise ValueError("Unknown native audit profile")
     revision=marker.read_text(encoding="utf-8-sig").strip()
@@ -206,7 +209,7 @@ def pin_audit(plugin,binary,marker,origin,*,extended=False,save_test=False,basel
     if expected and actual!=expected.lower():raise ValueError("Provided renderer hash differs from local binary")
     job={"id":job_id or plugin+"-ui","kind":"audit","plugin":plugin,"origin":origin,
          "binary":{"path":str(binary),"marker":str(marker),"sha256":actual,"revision":revision},
-         "extended":extended,"save_test":save_test}
+         "extended":extended,"save_test":save_test,"preset_protocol":preset_protocol}
     if not valid_id(job["id"]):raise ValueError("Invalid job ID")
     if baseline:job["baseline"]=str(baseline.resolve())
     prepare(binary.parent,job,binary.parent/".quick4-preview")
@@ -235,10 +238,11 @@ def main(argv=None):
     pin.add_argument("--commit-file",type=Path,required=True);pin.add_argument("--origin",choices=["local-build","artifact-replay"],required=True)
     pin.add_argument("--output",type=Path,required=True);pin.add_argument("--append-from",type=Path);pin.add_argument("--id")
     pin.add_argument("--expected-sha256");pin.add_argument("--extended",action="store_true");pin.add_argument("--save-test",action="store_true");pin.add_argument("--baseline",type=Path)
+    pin.add_argument("--preset-protocol",choices=PRESET_PROTOCOLS,default="current")
     a=p.parse_args(argv)
     try:
         if a.action=="pin-audit":
-            job=pin_audit(a.plugin,a.renderer,a.commit_file,a.origin,extended=a.extended,save_test=a.save_test,baseline=a.baseline,expected=a.expected_sha256,job_id=a.id)
+            job=pin_audit(a.plugin,a.renderer,a.commit_file,a.origin,extended=a.extended,save_test=a.save_test,baseline=a.baseline,expected=a.expected_sha256,job_id=a.id,preset_protocol=a.preset_protocol)
             print(save_profile(job,a.output,a.append_from));return 0
         if a.action=="doctor":
             result=doctor(a.profile.resolve(),a.only);print(json.dumps(result,indent=2));return 0 if all(r["status"]=="ready" for r in result) else 1

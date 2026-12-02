@@ -35,8 +35,18 @@ def inspect(path,revision,expected_archive_sha=None):
         module=bins[0];bundle=module.split("/")[0]
         if z.getinfo(infos[0]).file_size>65536:raise ValueError("Build metadata too large")
         info=z.read(infos[0]).decode("utf-8-sig")
-        fields=dict(line.split(": ",1) for line in info.splitlines() if ": " in line)
-        if fields.get("PR Source Commit",fields.get("Source Commit"))!=revision:raise ValueError("Embedded source commit mismatch")
+        fields={}
+        for line in info.splitlines():
+            if ": " not in line:continue
+            key,value=line.split(": ",1)
+            if key in fields:raise ValueError("Duplicate build metadata key: "+key)
+            fields[key]=value
+        source_markers=[fields[k] for k in ("PR Source Commit","Source Commit") if k in fields]
+        if not source_markers and "Commit" in fields:source_markers=[fields["Commit"]]
+        if not source_markers or any(v!=revision for v in source_markers):raise ValueError("Embedded source commit mismatch")
+        checkout_markers=[fields[k] for k in ("CI Checkout Commit","Commit") if k in fields]
+        if any(not re.fullmatch("[a-f0-9]{40}",v) for v in checkout_markers) or len(set(checkout_markers))>1:raise ValueError("Invalid or conflicting checkout commit markers")
+        checkout=checkout_markers[0] if checkout_markers else None
         if fields.get("Bundle")!=bundle:raise ValueError("Embedded bundle identity mismatch")
         if z.getinfo(module).file_size>256*1024**2:raise ValueError("Module too large")
         data=z.read(module);digest=hashlib.sha256(data).hexdigest()
@@ -50,7 +60,7 @@ def inspect(path,revision,expected_archive_sha=None):
         if not any(c.get("Category")=="Audio Module Class" for c in classes):raise ValueError("Audio module class absent")
         if fields.get("Product")!=mi.get("Name") or fields.get("Version")!=mi.get("Version"):raise ValueError("Build and module metadata disagree")
     if sha(path)!=archive_hash:raise ValueError("Archive changed during inspection")
-    return {"passed":True,"source_commit":revision,"archive_sha256":archive_hash,"binary_sha256":digest,"module":module,"pe":pe,"product":mi["Name"],"version":mi["Version"],"classes":classes,"workflow_run":fields.get("Workflow Run"),"build_info":info,
+    return {"passed":True,"source_commit":revision,"checkout_commit":checkout,"archive_sha256":archive_hash,"binary_sha256":digest,"module":module,"pe":pe,"product":mi["Name"],"version":mi["Version"],"classes":classes,"workflow_run":fields.get("Workflow Run"),"build_info":info,
         "host_validation":"not performed","release_approval":False,"scope":"Archive structure, PE header and embedded provenance consistency only. Caller must verify CI provenance; module was not loaded, signed or installed."}
 
 def main(argv=None):

@@ -26,9 +26,24 @@ PROFILES={
         "aux_required":[],"save_check":False},
 }
 
-def audit_profile(plugin, extended=False):
+PRESET_PROTOCOLS=("current","legacy","legacy-extras")
+
+def audit_profile(plugin, extended=False, preset_protocol="current"):
     profile=dict(PROFILES[plugin])
     profile["args"]=[]
+    if preset_protocol not in PRESET_PROTOCOLS:raise ValueError("Unknown Preset renderer protocol")
+    if preset_protocol!="current":
+        if plugin!="skell-preset-vst" or extended:raise ValueError("Legacy Preset protocol does not support the extended routing audit")
+        profile["args"]=["--quick4"]
+        if preset_protocol=="legacy-extras":
+            profile["args"].append("--extras")
+            profile["aux_required"]=[name+".png" for name in (
+                "contact-sheet","obsidian-home-100","obsidian-studio-limiter-100",
+                "obsidian-deuce-dmax-native-simple-100","obsidian-deuce-dmax-native-rack-100",
+                "obsidian-deuce-v25-native-simple-100","obsidian-deuce-v25-native-7khz-100",
+                "obsidian-alchemist-refined-trial-100","obsidian-alchemist-lighter-dynamics-100",
+                "obsidian-alchemist-fast-compressor-blend-100","obsidian-alchemist-smooth-compressor-blend-100",
+                "obsidian-alchemist-serial-dynamics-100","obsidian-rack-context-menu-100")]
     if extended:
         if plugin!="skell-preset-vst": raise ValueError("Extended audit currently supported for Skell Preset only")
         profile["args"]=["--aux-rack-audit","--extras"]
@@ -101,7 +116,7 @@ fi
     raise ValueError("Unsupported local renderer platform")
 
 def audit(args):
-    profile=audit_profile(args.plugin,args.extended); binary=args.renderer.expanduser().resolve()
+    profile=audit_profile(args.plugin,args.extended,getattr(args,"preset_protocol","current")); binary=args.renderer.expanduser().resolve()
     output=args.output.expanduser().resolve()
     revision=args.commit_file.read_text(encoding="utf-8-sig").strip()
     if not re.fullmatch("[a-f0-9]{40}",revision): raise ValueError("Invalid revision marker")
@@ -154,6 +169,7 @@ def main(argv=None):
     p.add_argument("--timeout",type=float,default=240)
     p.add_argument("--save-test",action="store_true")
     p.add_argument("--extended",action="store_true",help="Skell Preset routing and library audit")
+    p.add_argument("--preset-protocol",choices=PRESET_PROTOCOLS,default="current",help="Explicit renderer generation; legacy requires --quick4")
     try: return audit(p.parse_args(argv))
     except (OSError,ValueError,KeyError) as exc: print(f"Quick4 audit failed: {exc}",file=sys.stderr);return 1
 if __name__=="__main__": raise SystemExit(main())

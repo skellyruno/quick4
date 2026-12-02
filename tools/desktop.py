@@ -12,7 +12,7 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import ImageTk
 from tools.quality_review import review, load_image, report_summary
 from tools.quick4_projects import PROJECTS
-from tools.project_audit import PROFILES
+from tools.project_audit import PROFILES, PRESET_PROTOCOLS, audit_profile
 from tools.workspace import read_profile, doctor, pin_audit, save_profile
 from tools.project_audit import sha
 from tools.reference_vault import Vault
@@ -251,7 +251,7 @@ class Desktop(tk.Tk):
         fields=ttk.Frame(f); fields.pack(fill="x",pady=(12,8))
         self.audit_vars={k:tk.StringVar() for k in ("renderer","commit_file","renderer_sha256","output","baseline")}
         self.audit_plugin=tk.StringVar(value="skelliere-rack"); self.audit_origin=tk.StringVar(value="local-build")
-        self.audit_save=tk.BooleanVar(value=True); self.audit_extended=tk.BooleanVar(value=False)
+        self.audit_save=tk.BooleanVar(value=True); self.audit_extended=tk.BooleanVar(value=False); self.audit_protocol=tk.StringVar(value="current")
         ttk.Label(fields,text="Plugin").grid(row=0,column=0,sticky="w")
         ttk.Combobox(fields,textvariable=self.audit_plugin,values=sorted(PROFILES),state="readonly").grid(row=0,column=1,sticky="ew",pady=2)
         ttk.Label(fields,text="Binary origin").grid(row=1,column=0,sticky="w")
@@ -260,6 +260,8 @@ class Desktop(tk.Tk):
             self.path_row(fields,label,self.audit_vars[key],chooser,i)
         ttk.Label(fields,text="Expected renderer SHA-256").grid(row=6,column=0,sticky="w",padx=(0,10))
         ttk.Entry(fields,textvariable=self.audit_vars["renderer_sha256"]).grid(row=6,column=1,columnspan=2,sticky="ew",pady=3)
+        ttk.Label(fields,text="Preset renderer protocol").grid(row=7,column=0,sticky="w")
+        ttk.Combobox(fields,textvariable=self.audit_protocol,values=PRESET_PROTOCOLS,state="readonly").grid(row=7,column=1,sticky="ew",pady=2)
         options=ttk.Frame(f); options.pack(fill="x",pady=4)
         ttk.Checkbutton(options,text="Skelliere preset-save regression",variable=self.audit_save).pack(side="left")
         ttk.Checkbutton(options,text="Skell Preset extended audit",variable=self.audit_extended).pack(side="left",padx=(14,0))
@@ -286,7 +288,7 @@ class Desktop(tk.Tk):
             if not target:return
             job=pin_audit(m,Path(v["renderer"]),Path(v["commit_file"]),self.audit_origin.get(),
                 extended=self.audit_extended.get() and m=="skell-preset-vst",save_test=self.audit_save.get() and PROFILES[m]["save_check"],
-                baseline=Path(v["baseline"]) if v["baseline"] else None,expected=v["renderer_sha256"] or None,job_id=name)
+                baseline=Path(v["baseline"]) if v["baseline"] else None,expected=v["renderer_sha256"] or None,job_id=name,preset_protocol=self.audit_protocol.get() if m=="skell-preset-vst" else "current")
             path=save_profile(job,Path(target),base)
             self.audit_vars["renderer_sha256"].set(job["binary"]["sha256"])
             self.workspace_profile.set(str(path));self.tabs.select(self.workspace_tab);self.load_workspace()
@@ -302,6 +304,9 @@ class Desktop(tk.Tk):
             if v[k]: cmd+=["--"+k.replace("_","-"),str(Path(v[k]).expanduser().resolve())]
         cmd+=["--renderer-sha256",v["renderer_sha256"],"--timeout","600"]
         if self.audit_save.get() and PROFILES[m]["save_check"]: cmd.append("--save-test")
+        protocol=self.audit_protocol.get() if m=="skell-preset-vst" else "current"
+        audit_profile(m,self.audit_extended.get() and m=="skell-preset-vst",protocol)
+        if protocol!="current":cmd+=["--preset-protocol",protocol]
         if self.audit_extended.get() and m=="skell-preset-vst":cmd.append("--extended")
         return cmd,v["output"]
     def run_audit(self):
