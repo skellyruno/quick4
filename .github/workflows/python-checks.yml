@@ -10,8 +10,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -v
       - run: python tools/quick4_projects.py --list
+      - name: Package exact Quick4 source for offline reuse
+        run: |
+          mkdir quick4-cache
+          git archive --format=tar.gz --prefix=quick4/ -o quick4-cache/quick4.tar.gz HEAD
+          git rev-parse HEAD > quick4-cache/QUICK4_COMMIT
+          (cd quick4-cache && sha256sum quick4.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quick4-offline-source
+          path: quick4-cache/
+          if-no-files-found: error

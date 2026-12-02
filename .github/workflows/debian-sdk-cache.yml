@@ -1,14 +1,8 @@
 name: Quick4 Debian 13 local SDK cache
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/debian-sdk-cache.yml'
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: quick4-sdk-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   sdk:
     runs-on: ubuntu-latest

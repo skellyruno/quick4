@@ -1,12 +1,6 @@
 name: Quick4 pinned JUCE source cache
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/juce-source-cache.yml'
   workflow_dispatch:
-concurrency:
-  group: quick4-source-cache-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:

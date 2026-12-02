@@ -61,6 +61,16 @@ inline juce::StringArray runSteps(const std::vector<Step>& steps) {
     }
     return errors;
 }
+namespace detail {
+template <class Processor>
+auto createActiveEditor(Processor& processor, int) -> decltype(processor.createEditorAndMakeActive()) {
+    return processor.createEditorAndMakeActive();
+}
+template <class Processor>
+auto createActiveEditor(Processor& processor, long) -> decltype(processor.createEditorIfNeeded()) {
+    return processor.createEditorIfNeeded();
+}
+} // namespace detail
 inline juce::StringArray cycleEditors(juce::AudioProcessor& processor, int cycles,
     const std::function<juce::StringArray(juce::AudioProcessorEditor&)>& inspect) {
     juce::StringArray errors;
@@ -68,7 +78,14 @@ inline juce::StringArray cycleEditors(juce::AudioProcessor& processor, int cycle
     // No existing editor may be alive; caller must supply prepared processor.
     if (processor.getActiveEditor() != nullptr) { errors.add("Close current editor before cycling"); return errors; }
     for (int i = 0; i < cycles; ++i) {
-        std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditorIfNeeded());
+        const auto destroy = [&processor](juce::AudioProcessorEditor* editor) {
+            if (editor != nullptr) {
+                processor.editorBeingDeleted(editor);
+                delete editor;
+            }
+        };
+        std::unique_ptr<juce::AudioProcessorEditor, decltype(destroy)> editor(
+            detail::createActiveEditor(processor, 0), destroy);
         if (!editor) { errors.add("Editor creation failed"); break; }
         for (const auto& error : inspect(*editor))
             errors.add("Cycle " + juce::String(i) + ": " + error);
