@@ -24,3 +24,6 @@ This uses the upstream snapshot executable and its five scenes. The upstream too
 The pinned source-cache workflow packages only the original public JUCE source and its licenses, not third-party plugin code, binaries, screenshots, or private dependencies. Download the artifact, verify SHA256SUMS and DEPENDENCIES, then extract the archive into a dedicated directory and use --juce <directory>/juce. Linux development headers (including ALSA, FreeType, Xrandr, Xinerama, Xcursor, OpenGL and related requirements) are also available through the manual Debian 13 amd64 SDK cache workflow. Verify its SHA256SUMS, extract into an isolated prefix and exclude libc, Linux kernel headers and C++ runtime packages. See docs/REFERENCE_VALIDATION.md for the verified local setup. Do not replace core system libraries or DNS settings with a foreign overlay.
 
 The dependency-cache workflows are manual-only after initial recovery, so routine PR checks do not redownload large dependencies.
+
+## Quality Control Center
+Launch `python -m tools.desktop` after installing `requirements.txt`. See [Quality Control integration](docs/QUALITY_CONTROL.md) for native layout assertions, menu state testing, animation sequences, preset round trips, offline callback profiling, image regression analysis and the desktop workflow.

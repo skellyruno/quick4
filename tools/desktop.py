@@ -1,0 +1,227 @@
+"""Quick4 local control center. Launch: python -m tools.desktop"""
+from __future__ import annotations
+import json
+import queue
+import subprocess
+import sys
+import threading
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+from PIL import ImageTk
+from tools.quality_review import review, load_image, scene_files
+from tools.quick4_projects import PROJECTS
+
+ROOT=Path(__file__).resolve().parents[1]
+BG="#14171b"; PANEL="#20252b"; INK="#e9edf0"; DIM="#9ba7b2"; ACCENT="#b9cdb9"
+
+class Desktop(tk.Tk):
+    def __init__(self, initial=None):
+        super().__init__()
+        self.title("Quick4 | Native quality control")
+        self.geometry("1160x800"); self.minsize(960,660); self.configure(bg=BG)
+        self.style=ttk.Style(self); self.style.theme_use("clam")
+        self.style.configure(".",background=PANEL,foreground=INK,fieldbackground=BG,font=("Segoe UI",10))
+        self.style.configure("TFrame",background=BG)
+        self.style.configure("TLabel",background=BG,foreground=INK)
+        self.style.configure("Muted.TLabel",foreground=DIM)
+        self.style.configure("Title.TLabel",font=("Segoe UI",22,"bold"),foreground=ACCENT)
+        self.style.configure("TButton",padding=(12,7))
+        self.style.configure("Treeview",background=PANEL,fieldbackground=PANEL,foreground=INK,rowheight=27)
+        self.style.map("Treeview",background=[("selected","#415949")])
+        self.style.configure("TNotebook",background=BG,borderwidth=0)
+        self.style.configure("TNotebook.Tab",padding=(16,9))
+        self.events=queue.Queue(); self.busy=False; self.report=None; self.photo=None
+        self.folder=tk.StringVar(value=str(initial or "")); self.baseline=tk.StringVar()
+        self.status=tk.StringVar(value="Ready • local evidence only")
+        header=ttk.Frame(self,padding=(22,15)); header.pack(fill="x")
+        ttk.Label(header,text="QUICK4",style="Title.TLabel").pack(side="left")
+        ttk.Label(header,text="NATIVE QUALITY CONTROL  /  REVIEW REQUIRED",style="Muted.TLabel").pack(side="right")
+        self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=20,pady=(0,12))
+        self.review_tab=ttk.Frame(self.tabs,padding=14); self.capture_tab=ttk.Frame(self.tabs,padding=14)
+        self.metrics_tab=ttk.Frame(self.tabs,padding=14)
+        for t,n in [(self.review_tab,"01  Evidence review"),(self.capture_tab,"02  Native capture"),(self.metrics_tab,"03  Test results")]: self.tabs.add(t,text=n)
+        self.make_review(); self.make_capture(); self.make_metrics()
+        ttk.Label(self,textvariable=self.status,style="Muted.TLabel",padding=(20,4)).pack(fill="x",side="bottom")
+        self.protocol("WM_DELETE_WINDOW",self.close)
+        self.after(100,self.poll)
+        if initial: self.after(100,self.refresh)
+    def path_row(self,parent,label,var,chooser,row):
+        ttk.Label(parent,text=label).grid(row=row,column=0,sticky="w",padx=(0,10),pady=4)
+        ttk.Entry(parent,textvariable=var).grid(row=row,column=1,sticky="ew",pady=4)
+        ttk.Button(parent,text="Browse",command=lambda:self.browse(var,chooser)).grid(row=row,column=2,padx=(8,0),pady=4)
+        parent.columnconfigure(1,weight=1)
+    def browse(self,var,chooser):
+        result=chooser()
+        if result: var.set(result)
+    def make_review(self):
+        f=self.review_tab; paths=ttk.Frame(f); paths.pack(fill="x")
+        self.path_row(paths,"Capture folder",self.folder,filedialog.askdirectory,0)
+        self.path_row(paths,"Baseline (optional)",self.baseline,filedialog.askdirectory,1)
+        bar=ttk.Frame(f); bar.pack(fill="x",pady=(8,12))
+        self.summary=tk.StringVar(value="Select a native capture folder to inspect")
+        ttk.Label(bar,textvariable=self.summary).pack(side="left")
+        ttk.Button(bar,text="Export report",command=self.export).pack(side="right",padx=(8,0))
+        ttk.Button(bar,text="Analyze",command=self.refresh).pack(side="right")
+        body=ttk.Panedwindow(f,orient="horizontal"); body.pack(fill="both",expand=True)
+        left=ttk.Frame(body,padding=(0,0,6,0)); right=ttk.Frame(body); body.add(left,weight=1); body.add(right,weight=3)
+        self.scenes=ttk.Treeview(left,columns=("status",),show="tree headings",selectmode="browse")
+        self.scenes.heading("#0",text="Scene"); self.scenes.heading("status",text="Check")
+        self.scenes.column("#0",width=170,minwidth=100); self.scenes.column("status",width=82,minwidth=70,stretch=False)
+        self.scenes.pack(fill="both",expand=True); self.scenes.bind("<<TreeviewSelect>>",self.show_selected)
+        self.image_label=ttk.Label(right,text="No scene selected",style="Muted.TLabel")
+        self.image_label.pack(fill="x",pady=(0,6))
+        self.canvas=tk.Canvas(right,bg="#101215",highlightthickness=0); self.canvas.pack(fill="both",expand=True)
+        self.canvas.bind("<Configure>",lambda _:self.redraw())
+        self.current_path=None
+        self.frame_var=tk.DoubleVar(value=0)
+        nav=ttk.Frame(right); nav.pack(fill="x",pady=(6,0))
+        self.frame_label=ttk.Label(nav,text="Animation: select a sequence"); self.frame_label.pack(side="left",padx=(0,10))
+        self.scrub=ttk.Scale(nav,from_=0,to=1,variable=self.frame_var,command=self.scrub_frame); self.scrub.pack(side="left",fill="x",expand=True)
+        self.scrub.state(["disabled"]); self.sequence=None
+    def make_capture(self):
+        f=self.capture_tab
+        ttk.Label(f,text="Build a real local editor",font=("Segoe UI",16,"bold")).pack(anchor="w",pady=(0,8))
+        ttk.Label(f,text="Use a clean, trusted local source checkout and the matching offline JUCE tree.",style="Muted.TLabel").pack(anchor="w")
+        fields=ttk.Frame(f); fields.pack(fill="x",pady=14)
+        self.inputs={name:tk.StringVar() for name in ("project","juce","build","output","core","version","target","option","scenes","defines")}
+        self.mode=tk.StringVar(value="External • RackStrip"); ttk.Label(fields,text="Renderer profile").grid(row=0,column=0,sticky="w")
+        modes=["External • RackStrip","External • manifest"]+sorted(PROJECTS)
+        mode=ttk.Combobox(fields,textvariable=self.mode,values=modes,state="readonly"); mode.grid(row=0,column=1,sticky="ew"); mode.bind("<<ComboboxSelected>>",lambda _:self.profile_defaults())
+        for i,(key,label) in enumerate([("project","Source checkout"),("juce","JUCE source"),("build","Build cache"),("output","New evidence folder"),("core","SkellCore (if needed)")],1):
+            self.path_row(fields,label,self.inputs[key],filedialog.askdirectory,i)
+        for i,(key,label) in enumerate([("version","JUCE version (optional)"),("target","CMake target"),("option","CMake enable option"),("scenes","Expected scenes (comma-separated)"),("defines","Local defines (one per ; )")],6):
+            ttk.Label(fields,text=label).grid(row=i,column=0,sticky="w",pady=3)
+            ttk.Entry(fields,textvariable=self.inputs[key]).grid(row=i,column=1,columnspan=2,sticky="ew",pady=3)
+        self.profile_defaults()
+        self.run_button=ttk.Button(f,text="Build & capture",command=self.run_capture); self.run_button.pack(anchor="e")
+        self.log=tk.Text(f,height=8,bg="#101215",fg=INK,insertbackground=INK,wrap="word",font=("TkFixedFont",10),state="disabled")
+        self.log.pack(fill="both",expand=True,pady=(12,0))
+    def profile_defaults(self):
+        m=self.mode.get(); item=PROJECTS.get(m)
+        self.inputs["target"].set(item["target"] if item else "Snapshot" if m.endswith("RackStrip") else "")
+        self.inputs["option"].set(item["option"] if item else "RACK_TOOLS" if m.endswith("RackStrip") else "")
+        self.inputs["version"].set("8.0.15" if m.endswith("RackStrip") else "")
+    def make_metrics(self):
+        ttk.Label(self.metrics_tab,text="Native checks & review findings",font=("Segoe UI",16,"bold")).pack(anchor="w",pady=(0,10))
+        self.metrics=tk.Text(self.metrics_tab,bg=PANEL,fg=INK,wrap="word",font=("TkFixedFont",10),state="disabled")
+        self.metrics.pack(fill="both",expand=True)
+    def write(self,widget,text,clear=False):
+        widget.configure(state="normal")
+        if clear: widget.delete("1.0","end")
+        widget.insert("end",text); widget.see("end" if not clear else "1.0"); widget.configure(state="disabled")
+    def refresh(self):
+        if self.busy: return
+        folder=self.folder.get().strip()
+        if not folder: return
+        self.busy=True; self.status.set("Analyzing native evidence…")
+        baseline=self.baseline.get().strip() or None
+        def job():
+            try: self.events.put(("review",review(Path(folder),Path(baseline) if baseline else None)))
+            except Exception as exc: self.events.put(("error",str(exc)))
+        threading.Thread(target=job,daemon=True).start()
+    def install_report(self,r):
+        self.report=r; self.scenes.delete(*self.scenes.get_children())
+        self.sequence=None; self.current_path=None
+        for i,s in enumerate(r["scenes"]):
+            c=s.get("comparison")
+            state="Flat" if s["flat"] else "Changed" if c and (not c["same_size"] or c.get("changed_fraction",0)>.01) else "Review"
+            self.scenes.insert("","end",iid=f"s{i}",text=s["file"],values=(state,))
+        for i,s in enumerate(r["sequences"]):
+            self.scenes.insert("","end",iid=f"a{i}",text=s["name"],values=(f"{s['frames']} frames",))
+        self.summary.set(f"{len(r['scenes'])} scenes  •  {len(r['warnings'])} findings  •  Review required")
+        native=r.get("native_checks")
+        lines=["REVIEW FINDINGS",*(r["warnings"] or ["No structural warnings; manual visual review remains required."]), "", "NATIVE TEST RESULTS",json.dumps(native,indent=2) if native else "Not provided by this renderer.", "", "ANIMATION REVIEW"]
+        for s in r["sequences"]:
+            lines.append(json.dumps({k:v for k,v in s.items() if k!="transitions"},indent=2))
+        self.write(self.metrics,"\n".join(lines),True)
+        if r["scenes"]:
+            self.scenes.selection_set("s0"); self.show_selected()
+        self.status.set("Evidence loaded • not a release approval")
+    def show_selected(self,_=None):
+        selected=self.scenes.selection()
+        if not selected or not self.report: return
+        key=selected[0]; idx=int(key[1:]); root=Path(self.report["folder"])
+        if key.startswith("s"):
+            self.sequence=None; self.scrub.state(["disabled"]); self.frame_label.configure(text="Animation: select a sequence")
+            row=self.report["scenes"][idx]; self.current_path=root/row["file"]
+            self.image_label.configure(text=f"{row['file']}  |  {row['size'][0]} × {row['size'][1]}")
+        else:
+            s=self.report["sequences"][idx]; names=[s["transitions"][0]["from"]]+[x["to"] for x in s["transitions"]]
+            self.sequence=[root/s["name"]/n for n in names]
+            self.scrub.configure(to=len(names)-1); self.scrub.state(["!disabled"]); self.frame_var.set(0)
+            self.scrub_frame(0)
+        self.redraw()
+    def scrub_frame(self,value):
+        if self.sequence:
+            i=max(0,min(len(self.sequence)-1,round(float(value))))
+            self.current_path=self.sequence[i]; self.frame_label.configure(text=f"Frame {i+1}/{len(self.sequence)}")
+            self.image_label.configure(text=self.current_path.name); self.redraw()
+    def redraw(self):
+        if not self.current_path: return
+        try:
+            image=load_image(self.current_path); w=max(1,self.canvas.winfo_width()-12); h=max(1,self.canvas.winfo_height()-12)
+            image.thumbnail((w,h))
+            self.photo=ImageTk.PhotoImage(image); self.canvas.delete("all")
+            self.canvas.create_image(self.canvas.winfo_width()/2,self.canvas.winfo_height()/2,image=self.photo)
+        except Exception as exc: self.status.set(f"Preview failed: {exc}")
+    def export(self):
+        if not self.report: return
+        name=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("JSON report","*.json")])
+        if not name: return
+        try:
+            with open(name,"x",encoding="utf-8") as f: json.dump(self.report,f,indent=2)
+            self.status.set("Report exported")
+        except OSError as exc: messagebox.showerror("Export failed",str(exc))
+    def capture_command(self):
+        v={k:x.get().strip() for k,x in self.inputs.items()}
+        if not all(v[k] for k in ("project","juce","build","output")): raise ValueError("Set source, JUCE, build and output directories")
+        if Path(v["output"]).exists(): raise ValueError("Choose a new evidence directory")
+        m=self.mode.get()
+        if m in PROJECTS:
+            cmd=[sys.executable,str(ROOT/"tools/quick4_projects.py"),"--plugin",m]
+            if v["core"]: cmd+=["--skellcore",v["core"]]
+        else:
+            cmd=[sys.executable,str(ROOT/"tools/native_capture.py"),"--protocol","rackstrip" if m.endswith("RackStrip") else "manifest","--target",v["target"],"--enable",v["option"]]
+            if v["version"]: cmd+=["--juce-version",v["version"]]
+            for scene in v["scenes"].split(","):
+                if scene.strip(): cmd+=["--scene",scene.strip()]
+        for k in ("project","juce","build","output"): cmd+=["--"+k,v[k]]
+        for item in v["defines"].split(";"):
+            if item.strip(): cmd+=["--define",item.strip()]
+        return cmd,v["output"]
+    def run_capture(self):
+        if self.busy: return
+        try: cmd,output=self.capture_command()
+        except ValueError as exc: messagebox.showerror("Capture setup",str(exc)); return
+        self.busy=True; self.run_button.state(["disabled"]); self.status.set("Running local build and native capture…")
+        self.write(self.log,"Starting local build\n",True)
+        def job():
+            try:
+                with subprocess.Popen(cmd,cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace") as p:
+                    for line in p.stdout: self.events.put(("log",line))
+                    result=p.wait()
+                self.events.put(("capture",(result,output)))
+            except OSError as exc: self.events.put(("error",str(exc)))
+        threading.Thread(target=job,daemon=True).start()
+    def poll(self):
+        for _ in range(200):
+            try: kind,value=self.events.get_nowait()
+            except queue.Empty: break
+            if kind=="log": self.write(self.log,value)
+            elif kind=="review":
+                self.busy=False; self.install_report(value)
+            elif kind=="error":
+                self.busy=False; self.run_button.state(["!disabled"]); self.status.set("Failed: "+value)
+            elif kind=="capture":
+                self.busy=False; self.run_button.state(["!disabled"])
+                code,folder=value
+                if code==0: self.folder.set(folder); self.tabs.select(self.review_tab); self.refresh()
+                else: self.status.set(f"Capture failed • exit {code}; see build log")
+        self.after(100,self.poll)
+    def close(self):
+        if self.busy: messagebox.showinfo("Quick4","A local job is running. Close after it completes."); return
+        self.destroy()
+
+if __name__=="__main__":
+    Desktop(sys.argv[1] if len(sys.argv)>1 else None).mainloop()
