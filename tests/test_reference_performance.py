@@ -43,3 +43,16 @@ class ReferencePerformanceTests(unittest.TestCase):
     def test_new_renderer_contracts(self):
         self.assertEqual(len(PROFILES["skell-separator-vst"]["required"]),8)
         self.assertEqual(len(PROFILES["skell-spectre-vst"]["required"]),14)
+    def test_package_retains_notices_and_identity(self):
+        import struct,zipfile,hashlib
+        from tools.windows_vst3_build import package
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t);bundle=p/"Test.vst3";m=bundle/"Contents/x86_64-win/Test.vst3";m.parent.mkdir(parents=True)
+            data=bytearray(256);data[:2]=b"MZ";struct.pack_into("<I",data,60,64);data[64:68]=b"PE\0\0";struct.pack_into("<HH",data,68,0x8664,1);struct.pack_into("<HHH",data,84,112,0x2000,0x20b);m.write_bytes(data)
+            info=bundle/"Contents/Resources/moduleinfo.json";info.parent.mkdir();info.write_text(json.dumps({"Name":"Test","Version":"1.0","Classes":[{"CID":"1"*32,"Category":"Audio Module Class"}]}))
+            notices=p/"notice";notices.mkdir();(notices/"LICENSE.txt").write_text("fixture")
+            report=package(bundle,notices,"a"*40,p/"archive.zip","historical-repackage",hashlib.sha256(data).hexdigest())
+            self.assertTrue(report["passed"]);self.assertFalse(report["fresh_compilation"])
+            self.assertFalse(report["release_approval"]);self.assertEqual(report["notice_files"],1)
+            with zipfile.ZipFile(p/"archive.zip") as z:self.assertEqual(z.read("licenses/LICENSE.txt"),b"fixture")
+            with self.assertRaises(ValueError):package(bundle,notices,"a"*40,p/"archive.zip","historical-repackage")

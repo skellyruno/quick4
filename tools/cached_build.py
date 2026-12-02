@@ -45,7 +45,7 @@ def cache_values(path):
 
 def validate(root,job):
     plugin=job["plugin"]
-    if plugin not in PROFILES:raise ValueError("Cache build/audit currently supports Skelliere and Skell Preset")
+    if plugin not in PROFILES:raise ValueError("Cache build/audit requires a registered native renderer profile")
     source=pin(root,job["source"]);juce=pin(root,job["juce"])
     build=resolve(root,job["build"])
     if source==build or source in build.parents or build in source.parents:raise ValueError("Source and build directories must be separate")

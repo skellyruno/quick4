@@ -81,10 +81,10 @@ class Desktop(tk.Tk):
         self.ref_rows.heading("#0",text="Fixture");self.ref_rows.column("#0",width=205,minwidth=140)
         for key,label,width in (("kind","Type",140),("revision","Revision",90),("detail","Evidence",280)):
             self.ref_rows.heading(key,text=label);self.ref_rows.column(key,width=width,minwidth=70,stretch=key=="detail")
+        self.ref_detail=tk.StringVar(value="Select an entry to inspect its identity")
+        ttk.Label(f,textvariable=self.ref_detail,wraplength=840).pack(side="bottom",fill="x",pady=(8,2))
         scroll=ttk.Scrollbar(f,orient="vertical",command=self.ref_rows.yview);scroll.pack(side="right",fill="y");self.ref_rows.configure(yscrollcommand=scroll.set)
         self.ref_rows.pack(fill="both",expand=True)
-        self.ref_detail=tk.StringVar(value="Select an entry to inspect its identity")
-        ttk.Label(f,textvariable=self.ref_detail,wraplength=840).pack(fill="x",pady=8)
         self.ref_rows.bind("<<TreeviewSelect>>",self.reference_selected)
         self.ref_entries={}
     def load_references(self):

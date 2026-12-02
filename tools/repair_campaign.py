@@ -1,5 +1,5 @@
 """Bounded, isolated repair trials with reproducible selection. Never changes the original branch."""
-import argparse,json,math,re,sys
+import argparse,json,re,sys,subprocess
 from pathlib import Path
 from tools.project_audit import sha
 from tools.repair_run import execute,git
@@ -29,7 +29,7 @@ def run(config,root,output):
             if sha(driver)!=config["driver_sha256"]:raise ValueError("Capture driver changed")
             result=execute(repo,patch,{**plan,"patch_sha256":item["patch_sha256"]},driver,output/item["id"],timeout)
             row={"id":item["id"],**result}
-        except (OSError,ValueError,KeyError,RuntimeError) as e:row={"id":item["id"],"passed":False,"error":str(e)}
+        except (OSError,ValueError,KeyError,RuntimeError,subprocess.CalledProcessError) as e:row={"id":item["id"],"passed":False,"error":str(e)}
         rows.append(row)
         if git(repo,"rev-parse","HEAD")!=original or git(repo,"status","--porcelain"):raise RuntimeError("Original source changed; abort campaign")
     chosen=selection(rows)

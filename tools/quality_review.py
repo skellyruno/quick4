@@ -133,8 +133,8 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     if output["audio_ab"] and output["audio_ab"].get("passed") is not True:output["warnings"].append("Native audio A/B gate failed")
     output["perf_regression"]=read_json(folder/"performance-regression.json") if (folder/"performance-regression.json").is_file() else None
     output["repair_campaign"]=read_json(folder/"campaign.json") if (folder/"campaign.json").is_file() else None
-    for key in ("perf_regression","repair_campaign"):
-        if output[key] and output[key].get("passed") is not True:output["warnings"].append(key+" gate not passed")
+    for key,label in (("perf_regression","Matched performance regression"),("repair_campaign","Repair campaign")):
+        if output[key] and output[key].get("passed") is not True:output["warnings"].append(label+" gate not passed")
     output["process_monitors"]={}
     for name in ("process-monitor.json","save-monitor.json","monitor.json"):
         if (folder/name).is_file(): output["process_monitors"][name]=read_json(folder/name)
@@ -148,7 +148,7 @@ def report_summary(report):
     if not report["warnings"]: lines.append("No structural warnings. Manual visual review remains required.")
     native=report.get("native_checks") or {}
     lines.extend(["","NATIVE CHECKS"])
-    if not native: lines.append("No layout/preset assertions in this diagnostic report." if any(report.get(k) for k in ("stress_review","leak_review","compat_review","pointer_review","build_review","audio_ab")) else "Native quality checks were not supplied by this renderer.")
+    if not native: lines.append("No layout/preset assertions in this diagnostic report." if any(report.get(k) for k in ("stress_review","leak_review","compat_review","pointer_review","build_review","audio_ab","perf_regression","repair_campaign")) else "Native quality checks were not supplied by this renderer.")
     for name,row in native.items():
         if not name.startswith(("menu","presets","performance","layout")) or not isinstance(row,dict): continue
         label=name.replace("_"," ").title()
@@ -231,7 +231,7 @@ def report_summary(report):
     if not report["sequences"]: lines.append("No sequence manifest.")
     for name,m in report.get("process_monitors",{}).items():
         lines.append(f"{name}  |  {m['elapsed_s']:.2f} s  |  peak sampled RSS {m['peak_sampled_rss_sum_bytes']/1048576:.1f} MiB  |  observed CPU {m['observed_cpu_s']:.2f} s")
-    diagnostic=stress or leak or pointer or build or (compat.get("new",{}) if compat else {}) or (ab.get("provenance",{}).get("new",{}) if ab else {})
+    diagnostic=stress or leak or pointer or build or perf or ({"source_commit":campaign.get("baseline_commit")} if campaign else {}) or (compat.get("new",{}) if compat else {}) or (ab.get("provenance",{}).get("new",{}) if ab else {})
     provenance=native or diagnostic or report.get("capture_provenance",{})
     lines.extend(["","PROVENANCE & LIMITATIONS",str(provenance.get("build_note","Compiler settings not supplied in this report.")),
                   "Source marker: "+str(provenance.get("source_commit","unverified")),

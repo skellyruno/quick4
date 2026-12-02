@@ -68,6 +68,7 @@ def compare(baseline,candidate,p95_limit=10.,p99_limit=15.,exploratory=False):
     comparable=bool(ea and ea==eb and da.get("build_note")==db.get("build_note") and da.get("build_note") not in (None,"Compiler optimization not declared","Not declared"))
     findings=[]
     if not comparable:findings.append("Build settings or recorded machine signatures do not match; exploratory only")
+    if any(n["blocks"]!=n["planned_blocks"] or d.get("timed_out") or n["nonfinite_samples"] for d,n,_,_ in a):findings.append("Baseline has incomplete or nonfinite runs; cannot establish reliable reference")
     if min(len(a),len(b))<3:findings.append("At least three distinct runs per revision required for regression acceptance")
     def summarize(rows):
         result={"runs":len(rows),"source_commit":rows[0][0]["source_commit"],"binary_sha256":rows[0][0]["binary_sha256"],
@@ -96,7 +97,7 @@ def compare(baseline,candidate,p95_limit=10.,p99_limit=15.,exploratory=False):
     if any(d.get("memory",{}).get("status")=="growth-candidate" for d,_,_,_ in b):findings.append("Candidate memory-growth warning")
     if any(d.get("memory",{}).get("status")!="no-sustained-growth-flag" for d,_,_,_ in b):findings.append("Candidate memory trend not established in every run")
     return {"passed":not findings and not exploratory,"exploratory":exploratory or not comparable or min(len(a),len(b))<3,
-            "source_commit":sb["source_commit"],"workload":a[0][2],"baseline":sa,"candidate":sb,"changes":changes,"findings":list(dict.fromkeys(findings)),
+            "source_commit":sb["source_commit"],"build_note":db.get("build_note","Not declared"),"workload":a[0][2],"baseline":sa,"candidate":sb,"changes":changes,"findings":list(dict.fromkeys(findings)),
             "scope":"Median of run-level percentiles, not pooled percentile or statistical confidence. Machine signature and build note are not hardware isolation. Native timing is not DAW CPU."}
 
 def main(argv=None):
