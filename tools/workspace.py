@@ -8,9 +8,10 @@ import argparse, json, math, os, re, sys, tempfile, time
 from pathlib import Path
 from tools.project_audit import PROFILES, sha
 from tools.process_monitor import run_monitored
+from tools.cached_build import validate as validate_build
 
-KINDS={"audit":"quick4-report.json","stress":"stress-review.json","pointer":"regression.json","compat":"compatibility.json","leak":"leak-review.json"}
-TOOLS={"audit":"project_audit","stress":"stress_session","pointer":"skelliere_probe","compat":"skelliere_probe","leak":"leak_audit"}
+KINDS={"build-audit":"build-review.json","audit":"quick4-report.json","stress":"stress-review.json","pointer":"regression.json","compat":"compatibility.json","leak":"leak-review.json"}
+TOOLS={"build-audit":"cached_build","audit":"project_audit","stress":"stress_session","pointer":"skelliere_probe","compat":"skelliere_probe","leak":"leak_audit"}
 ID=re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
 HASH=re.compile(r"[0-9a-f]{64}")
 REV=re.compile(r"[0-9a-f]{40}")
@@ -66,6 +67,9 @@ def prepare(root,job,out):
         raise ValueError(kind+" currently needs Linux native adapters")
     if kind=="pointer" and getattr(sys,"frozen",False):
         raise ValueError("Pointer worker requires source-Python launcher")
+    if kind=="build-audit":
+        validate_build(root,job)
+        return command+["run","--root",str(root),"--job-json",json.dumps(job),"--output",str(out)],integer(job,"timeout",1200,5,14400)
     binary,marker,expected=binary_at(root,job["binary"])
     command+=({"pointer":["pointer"],"compat":["compat"]}.get(kind,[]))
     if kind=="audit":
@@ -110,6 +114,10 @@ def prepare(root,job,out):
     timeout=integer(job,"timeout",900,5,14400)
     return command,timeout
 
+def job_revision(job):
+    record=job.get("source" if job["kind"]=="build-audit" else "binary",{})
+    return record.get("revision") if isinstance(record,dict) else None
+
 def selected_jobs(data,only):
     if len(set(only))!=len(only):raise ValueError("Duplicate selected job")
     unknown=set(only)-{j["id"] for j in data["jobs"]}
@@ -119,7 +127,7 @@ def selected_jobs(data,only):
 def doctor(profile,only=()):
     data=read_profile(profile);rows=[]
     for job in selected_jobs(data,only):
-        row={"id":job["id"],"kind":job["kind"],"status":"ready","revision":job.get("binary",{}).get("revision")}
+        row={"id":job["id"],"kind":job["kind"],"status":"ready","revision":job_revision(job)}
         try:prepare(profile.parent,job,profile.parent/".quick4-preview")
         except (OSError,ValueError,KeyError,TypeError) as exc:row.update(status="blocked",reason=str(exc))
         rows.append(row)
@@ -146,17 +154,19 @@ def diagnose(kind,report,execution):
 
 def run_suite(profile,output,only=()):
     profile=profile.resolve();output=output.resolve()
+    snapshot=profile.read_bytes()
     data=read_profile(profile);jobs=selected_jobs(data,only)
+    if profile.read_bytes()!=snapshot:raise ValueError("Profile changed during load")
     if not jobs:raise ValueError("No jobs selected")
     output.mkdir(parents=True,exist_ok=False)
     # Freeze the profile for replay: retain the original location for relative paths.
-    (output/"workspace-profile.json").write_bytes(profile.read_bytes())
+    (output/"workspace-profile.json").write_bytes(snapshot)
     summary={"schema":1,"profile":str(profile),"profile_sha256":sha(output/"workspace-profile.json"),"passed":False,
              "state":"running","visual_review":"required","host_validation":"not performed","jobs":[]}
     manifest=output/"workspace-result.json"
     atomic_json(manifest,summary)
     for job in jobs:
-        folder=output/job["id"];row={"id":job["id"],"kind":job["kind"],"status":"running","evidence":job["id"],"revision":job.get("binary",{}).get("revision")}
+        folder=output/job["id"];row={"id":job["id"],"kind":job["kind"],"status":"running","evidence":job["id"]+("/native" if job["kind"]=="build-audit" else ""),"revision":job_revision(job)}
         summary["jobs"].append(row);atomic_json(manifest,summary)
         start=time.monotonic()
         try:

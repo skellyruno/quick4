@@ -82,6 +82,7 @@ class Desktop(tk.Tk):
         for key,width in (("kind",100),("status",94),("detail",450)):
             self.workspace_rows.heading(key,text=key.title());self.workspace_rows.column(key,width=width,minwidth=70,stretch=key=="detail")
         self.workspace_rows.pack(fill="both",expand=True)
+        self.workspace_rows.tag_configure("failed",foreground="#f1b18e");self.workspace_rows.tag_configure("blocked",foreground="#f1b18e");self.workspace_rows.tag_configure("timeout",foreground="#f1b18e");self.workspace_rows.tag_configure("passed",foreground="#b9d5b7")
         bottom=ttk.Frame(f);bottom.pack(fill="x",pady=(6,4))
         self.workspace_summary=tk.StringVar(value="Load a profile or previous run")
         ttk.Label(bottom,textvariable=self.workspace_summary,style="Muted.TLabel").pack(side="left")
@@ -90,17 +91,20 @@ class Desktop(tk.Tk):
         self.workspace_log.pack(fill="x")
         self.workspace_root=None
     def workspace_show(self,rows):
-        self.workspace_rows.delete(*self.workspace_rows.get_children())
+        self.workspace_rows.delete(*self.workspace_rows.get_children());self.workspace_entries={row["id"]:row for row in rows}
         for row in rows:
-            self.workspace_rows.insert("","end",iid=row["id"],text=row["id"],values=(row["kind"],row["status"].upper(),row.get("reason","")))
+            self.workspace_rows.insert("","end",iid=row["id"],text=row["id"],values=(row["kind"],row["status"].upper(),row.get("reason",row.get("revision","") or "")),tags=(row["status"],))
         self.workspace_summary.set(f"{len(rows)} jobs  •  {sum(r['status']=='passed' for r in rows)} passed  •  {sum(r['status'] in ('failed','blocked','timeout') for r in rows)} findings")
     def load_workspace(self):
         if self.busy:return
         try:
             profile=Path(self.workspace_profile.get()).expanduser().resolve()
-            rows=doctor(profile)
-            self.workspace_root=None;self.workspace_show(rows)
-            self.status.set("Profile checked • choose a fresh output folder")
+            read_profile(profile)
+            self.busy=True;self.status.set("Checking pinned binaries and source trees…")
+            def job():
+                try:self.events.put(("workspace-ready",doctor(profile)))
+                except Exception as exc:self.events.put(("error",str(exc)))
+            threading.Thread(target=job,daemon=True).start()
         except (OSError,ValueError,KeyError,TypeError) as exc:messagebox.showerror("Workspace profile",str(exc))
     def open_workspace_run(self):
         if self.busy:return
@@ -132,7 +136,9 @@ class Desktop(tk.Tk):
         if not selected or self.workspace_root is None:return
         name=selected[0]
         if not name or Path(name).name!=name:return
-        folder=self.workspace_root/name
+        evidence=self.workspace_entries.get(name,{}).get("evidence",name)
+        folder=(self.workspace_root/evidence).resolve()
+        if not folder.is_relative_to(self.workspace_root.resolve()):return
         if folder.is_dir():
             self.folder.set(str(folder));self.baseline.set("");self.tabs.select(self.review_tab);self.refresh()
         else:
@@ -364,6 +370,8 @@ class Desktop(tk.Tk):
                 self.busy=False; self.install_report(value)
             elif kind=="error":
                 self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.workspace_run_button.state(["!disabled"]); self.workspace_retry_button.state(["!disabled"]); self.status.set("Failed: "+value)
+            elif kind=="workspace-ready":
+                self.busy=False;self.workspace_root=None;self.workspace_show(value);self.status.set("Profile checked • choose a fresh output folder")
             elif kind=="workspace":
                 self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.workspace_run_button.state(["!disabled"]); self.workspace_retry_button.state(["!disabled"])
                 code,folder=value;self.load_workspace_run(Path(folder));self.tabs.select(self.workspace_tab)
