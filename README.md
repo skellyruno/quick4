@@ -30,3 +30,6 @@ Launch `python -m tools.desktop` after installing `requirements.txt`. See [Quali
 
 ## Skelliere and Skell Preset quality gates
 See [ecosystem QC](docs/ECOSYSTEM_QC.md) for the pinned native renderer replay, preset-save suite, process monitoring, private Xvfb input, semantic assertions, local fixture library and FL Studio verification checklist.
+
+## Development workspace
+Use [the workspace profile workflow](docs/WORKSPACE.md) to run pinned native audit, stress, pointer, compatibility and allocation jobs in a single preserved evidence run.

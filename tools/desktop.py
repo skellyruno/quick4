@@ -13,6 +13,7 @@ from PIL import ImageTk
 from tools.quality_review import review, load_image, report_summary
 from tools.quick4_projects import PROJECTS
 from tools.project_audit import PROFILES
+from tools.workspace import read_profile, doctor
 
 ROOT=Path(__file__).resolve().parents[1]
 BG="#14171b"; PANEL="#20252b"; INK="#e9edf0"; DIM="#9ba7b2"; ACCENT="#b9cdb9"
@@ -48,9 +49,10 @@ class Desktop(tk.Tk):
         ttk.Label(self,textvariable=self.status,style="Muted.TLabel",padding=(20,4)).pack(fill="x",side="bottom")
         self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=20,pady=(0,6))
         self.review_tab=ttk.Frame(self.tabs,padding=14); self.capture_tab=ttk.Frame(self.tabs,padding=14)
-        self.metrics_tab=ttk.Frame(self.tabs,padding=14); self.audit_tab=ttk.Frame(self.tabs,padding=14)
-        for t,n in [(self.review_tab,"01  Evidence review"),(self.capture_tab,"02  Native capture"),(self.audit_tab,"03  Skell audit"),(self.metrics_tab,"04  Test results")]: self.tabs.add(t,text=n)
-        self.make_review(); self.make_capture(); self.make_audit(); self.make_metrics()
+        self.metrics_tab=ttk.Frame(self.tabs,padding=14); self.audit_tab=ttk.Frame(self.tabs,padding=14); self.workspace_tab=ttk.Frame(self.tabs,padding=14)
+        for t,n in [(self.workspace_tab,"01  Workspace"),(self.review_tab,"02  Evidence"),(self.capture_tab,"03  Capture"),(self.audit_tab,"04  Skell audit"),(self.metrics_tab,"05  Results")]: self.tabs.add(t,text=n)
+        self.make_review(); self.make_capture(); self.make_audit(); self.make_metrics(); self.make_workspace()
+        if initial:self.tabs.select(self.review_tab)
         self.protocol("WM_DELETE_WINDOW",self.close)
         self._poll_id=self.after(100,self.poll)
         self._initial_id=self.after(100,self.refresh) if initial else None
@@ -62,6 +64,82 @@ class Desktop(tk.Tk):
     def browse(self,var,chooser):
         result=chooser()
         if result: var.set(result)
+    def make_workspace(self):
+        f=self.workspace_tab
+        ttk.Label(f,text="Development workspace",font=("Segoe UI",16,"bold")).pack(anchor="w",pady=(0,6))
+        ttk.Label(f,text="Reusable pinned project profiles • native checks • preserved evidence",style="Muted.TLabel").pack(anchor="w")
+        fields=ttk.Frame(f); fields.pack(fill="x",pady=(10,6))
+        self.workspace_profile=tk.StringVar();self.workspace_output=tk.StringVar()
+        self.path_row(fields,"Workspace profile",self.workspace_profile,filedialog.askopenfilename,0)
+        self.path_row(fields,"New run folder",self.workspace_output,self.choose_output,1)
+        buttons=ttk.Frame(f);buttons.pack(fill="x",pady=(4,8))
+        ttk.Button(buttons,text="Load profile",command=self.load_workspace).pack(side="left")
+        ttk.Button(buttons,text="Open saved run",command=self.open_workspace_run).pack(side="left",padx=6)
+        self.workspace_run_button=ttk.Button(buttons,text="Run suite",command=self.run_workspace);self.workspace_run_button.pack(side="right")
+        self.workspace_retry_button=ttk.Button(buttons,text="Run selected",command=lambda:self.run_workspace(True));self.workspace_retry_button.pack(side="right",padx=6)
+        self.workspace_rows=ttk.Treeview(f,columns=("kind","status","detail"),show="tree headings",selectmode="extended",height=7)
+        self.workspace_rows.heading("#0",text="Test");self.workspace_rows.column("#0",width=200,minwidth=100)
+        for key,width in (("kind",100),("status",94),("detail",450)):
+            self.workspace_rows.heading(key,text=key.title());self.workspace_rows.column(key,width=width,minwidth=70,stretch=key=="detail")
+        self.workspace_rows.pack(fill="both",expand=True)
+        bottom=ttk.Frame(f);bottom.pack(fill="x",pady=(6,4))
+        self.workspace_summary=tk.StringVar(value="Load a profile or previous run")
+        ttk.Label(bottom,textvariable=self.workspace_summary,style="Muted.TLabel").pack(side="left")
+        ttk.Button(bottom,text="Review selected evidence",command=self.workspace_evidence).pack(side="right")
+        self.workspace_log=tk.Text(f,height=4,bg="#101215",fg=INK,wrap="word",font=("TkFixedFont",10),padx=8,pady=6,relief="flat",state="disabled")
+        self.workspace_log.pack(fill="x")
+        self.workspace_root=None
+    def workspace_show(self,rows):
+        self.workspace_rows.delete(*self.workspace_rows.get_children())
+        for row in rows:
+            self.workspace_rows.insert("","end",iid=row["id"],text=row["id"],values=(row["kind"],row["status"].upper(),row.get("reason","")))
+        self.workspace_summary.set(f"{len(rows)} jobs  •  {sum(r['status']=='passed' for r in rows)} passed  •  {sum(r['status'] in ('failed','blocked','timeout') for r in rows)} findings")
+    def load_workspace(self):
+        if self.busy:return
+        try:
+            profile=Path(self.workspace_profile.get()).expanduser().resolve()
+            rows=doctor(profile)
+            self.workspace_root=None;self.workspace_show(rows)
+            self.status.set("Profile checked • choose a fresh output folder")
+        except (OSError,ValueError,KeyError,TypeError) as exc:messagebox.showerror("Workspace profile",str(exc))
+    def open_workspace_run(self):
+        if self.busy:return
+        path=filedialog.askdirectory(title="Choose existing Quick4 workspace run")
+        if path:self.load_workspace_run(Path(path))
+    def load_workspace_run(self,path):
+        try:
+            data=json.loads((path/"workspace-result.json").read_text(encoding="utf-8"))
+            self.workspace_show(data["jobs"]);self.workspace_root=path
+            self.workspace_profile.set(data["profile"])
+            self.status.set("Workspace evidence loaded • inspect stage results")
+        except (OSError,ValueError,KeyError,TypeError) as exc:self.status.set("Cannot load run: "+str(exc))
+    def run_workspace(self,selected=False):
+        if self.busy:return
+        try:
+            profile=Path(self.workspace_profile.get()).expanduser().resolve()
+            data=read_profile(profile);out=self.workspace_output.get().strip()
+            if not out or Path(out).expanduser().exists():raise ValueError("Select a new workspace run folder")
+            ids=list(self.workspace_rows.selection()) if selected else []
+            if selected and not ids:raise ValueError("Select one or more workspace jobs")
+            if any(i not in {j["id"] for j in data["jobs"]} for i in ids):raise ValueError("Reload the matching profile before retrying")
+            output=str(Path(out).expanduser().resolve())
+            cmd=([sys.executable,"--quick4-tool","workspace"] if getattr(sys,"frozen",False) else [sys.executable,"-m","tools.workspace"])+["run","--profile",str(profile),"--output",output]
+            for i in ids:cmd+=["--only",i]
+            self.begin_job(cmd,output,self.workspace_log,"Running workspace suite…",event="workspace")
+        except (OSError,ValueError,KeyError,TypeError) as exc:messagebox.showerror("Workspace setup",str(exc))
+    def workspace_evidence(self):
+        selected=self.workspace_rows.selection()
+        if not selected or self.workspace_root is None:return
+        name=selected[0]
+        if not name or Path(name).name!=name:return
+        folder=self.workspace_root/name
+        if folder.is_dir():
+            self.folder.set(str(folder));self.baseline.set("");self.tabs.select(self.review_tab);self.refresh()
+        else:
+            log=self.workspace_root/(name+".log")
+            if log.is_file():
+                with log.open(encoding="utf-8",errors="replace") as stream:self.write(self.workspace_log,stream.read(65536),True)
+            else:self.status.set("No native evidence; inspect the blocked job reason")
     def make_review(self):
         f=self.review_tab; paths=ttk.Frame(f); paths.pack(fill="x")
         self.path_row(paths,"Capture folder",self.folder,filedialog.askdirectory,0)
@@ -266,15 +344,15 @@ class Desktop(tk.Tk):
         try: cmd,output=self.capture_command()
         except ValueError as exc: messagebox.showerror("Capture setup",str(exc)); return
         self.begin_job(cmd,output,self.log,"Running local build and native capture…")
-    def begin_job(self,cmd,output,log,status):
-        self.busy=True; self.run_button.state(["disabled"]); self.audit_button.state(["disabled"]); self.status.set(status)
+    def begin_job(self,cmd,output,log,status,event="capture"):
+        self.busy=True; self.run_button.state(["disabled"]); self.audit_button.state(["disabled"]); self.workspace_run_button.state(["disabled"]); self.workspace_retry_button.state(["disabled"]); self.status.set(status)
         self.active_log=log; self.write(log,status+"\n",True)
         def job():
             try:
                 with subprocess.Popen(cmd,cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace") as p:
                     for line in p.stdout: self.events.put(("log",line))
                     result=p.wait()
-                self.events.put(("capture",(result,output)))
+                self.events.put((event,(result,output)))
             except OSError as exc: self.events.put(("error",str(exc)))
         threading.Thread(target=job,daemon=True).start()
     def poll(self):
@@ -285,9 +363,13 @@ class Desktop(tk.Tk):
             elif kind=="review":
                 self.busy=False; self.install_report(value)
             elif kind=="error":
-                self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.status.set("Failed: "+value)
+                self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.workspace_run_button.state(["!disabled"]); self.workspace_retry_button.state(["!disabled"]); self.status.set("Failed: "+value)
+            elif kind=="workspace":
+                self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.workspace_run_button.state(["!disabled"]); self.workspace_retry_button.state(["!disabled"])
+                code,folder=value;self.load_workspace_run(Path(folder));self.tabs.select(self.workspace_tab)
+                if code:self.status.set("Workspace completed with findings • review failed stages")
             elif kind=="capture":
-                self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"])
+                self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.workspace_run_button.state(["!disabled"]); self.workspace_retry_button.state(["!disabled"])
                 code,folder=value
                 if code==0: self.folder.set(folder); self.tabs.select(self.review_tab); self.refresh()
                 else: self.status.set(f"Capture failed • exit {code}; see build log")

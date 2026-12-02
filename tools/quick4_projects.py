@@ -131,6 +131,7 @@ def main() -> int:
     p.add_argument("--output",type=Path,default=Path("quick4-local"))
     p.add_argument("--build",type=Path,help="Separate native build directory")
     p.add_argument("--jobs",type=int,default=1)
+    p.add_argument("--optimization",choices=["reuse","diagnostic","release"],default="reuse",help="Reuse existing CMake flags, or explicitly select fast diagnostic O0 / normal release")
     p.add_argument("--full",action="store_true",help="Explicit deep audit, not Quick4")
     p.add_argument("--define",action="append",default=[],
                    help="Additional CMake NAME=VALUE (repeatable)")
@@ -145,6 +146,8 @@ def main() -> int:
     project,juce,output=map(absolute,[args.project,args.juce,args.output])
     build=absolute(args.build) if args.build else project/".skell-ui-local"
     core=absolute(args.skellcore) if args.skellcore else None
+    if output.exists():p.error("Choose a new evidence directory; previous captures are immutable")
+    if output==project or project in output.parents:p.error("Keep capture evidence outside source checkout")
     for label,path in [("plugin",project/"CMakeLists.txt"),
                        ("JUCE",juce/"CMakeLists.txt")]:
         if not path.is_file():
@@ -161,9 +164,13 @@ def main() -> int:
             p.error("Invalid --define: "+value)
     cmake=["cmake","-S",str(project),"-B",str(build),"-G","Ninja",
            "-DCMAKE_BUILD_TYPE=Release",
-           "-DCMAKE_CXX_FLAGS_RELEASE=-O0 -DNDEBUG",
-           "-DCMAKE_C_FLAGS_RELEASE=-O0 -DNDEBUG",
+
            f"-DJUCE_PATH={juce}", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",f"-D{cfg['option']}=ON"]
+    cache=build/"CMakeCache.txt"
+    if args.optimization=="diagnostic" or (args.optimization=="reuse" and not cache.exists()):
+        cmake+=["-DCMAKE_CXX_FLAGS_RELEASE=-O0 -DNDEBUG","-DCMAKE_C_FLAGS_RELEASE=-O0 -DNDEBUG"]
+    elif args.optimization=="release":
+        cmake+=["-UCMAKE_CXX_FLAGS_RELEASE","-UCMAKE_C_FLAGS_RELEASE"]
     if coredep=="SKELLCORE_PATH":
         cmake.append(f"-DSKELLCORE_PATH={core/'SkellCore'}")
     elif coredep:
@@ -178,9 +185,7 @@ def main() -> int:
                  if x.is_file() and os.access(x,os.X_OK)]
         if len(runners)!=1:
             raise RuntimeError(f"Expected one genuine UI executable; found {len(runners)}")
-        output.mkdir(parents=True,exist_ok=True)
-        for old in list(output.glob("*.png")) + [output/"manifest.json"]:
-            if old.exists(): old.unlink()
+        output.mkdir(parents=True,exist_ok=False)
         cmd=capture_command(runners[0], output, args.full,
                             cfg.get("window_manager", False))
         subprocess.run(cmd,check=True)
@@ -205,6 +210,9 @@ def main() -> int:
             "screenshots":len(entries),"elapsed_seconds":round(time.perf_counter()-started,3),
             "cmake_sha256":source_hash,
             "renderer_status":cfg["status"],
+            "optimization_requested":args.optimization,
+            "compiler_flags":[line for line in cache.read_text(encoding="utf-8",errors="replace").splitlines() if line.startswith(("CMAKE_CXX_FLAGS_RELEASE:","CMAKE_C_FLAGS_RELEASE:"))],
+            "caveat_build":"UI capture build; do not use its flags to infer release DSP performance",
             "caveat":"Not Windows VST3 or FL Studio validation",
         }
         (output/"local-build-report.json").write_text(json.dumps(report,indent=2)+"\n")
