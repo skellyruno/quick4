@@ -80,7 +80,7 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     folder=Path(folder)
     if not 0<=fraction_limit<=1: raise ValueError("Invalid change fraction limit")
     scenes=scene_files(folder)
-    diagnostic_names=("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json")
+    diagnostic_names=("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json","audio-ab.json")
     if not scenes and not any((folder/n).is_file() for n in diagnostic_names): raise ValueError("No native PNG scenes or diagnostic reports in selected directory")
     reference={p.name:p for p in scene_files(baseline)} if baseline else {}
     output={"folder":str(folder.resolve()),"visual_review":"required","scenes":[],"sequences":[],
@@ -129,6 +129,8 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     for name,file in (("compat_review","compatibility.json"),("pointer_review","regression.json"),("build_review","build-review.json")):
         output[name]=read_json(folder/file) if (folder/file).is_file() else None
         if output[name] and output[name].get("passed") is not True:output["warnings"].append(name.replace("_review","")+" native gate failed")
+    output["audio_ab"]=read_json(folder/"audio-ab.json") if (folder/"audio-ab.json").is_file() else None
+    if output["audio_ab"] and output["audio_ab"].get("passed") is not True:output["warnings"].append("Native audio A/B gate failed")
     output["process_monitors"]={}
     for name in ("process-monitor.json","save-monitor.json","monitor.json"):
         if (folder/name).is_file(): output["process_monitors"][name]=read_json(folder/name)
@@ -200,6 +202,10 @@ def report_summary(report):
     if pointer:lines.extend(["","NATIVE INPUT","PASS" if pointer.get("passed") else "FINDING","Source: "+str(pointer.get("source_commit","unverified"))])
     build=report.get("build_review")
     if build:lines.extend(["","CACHED NATIVE BUILD","PASS" if build.get("passed") else "FINDING",str(build.get("error","Native build and audit completed")),str(build.get("compiler_flags",{}))])
+    ab=report.get("audio_ab")
+    if ab:
+        m=ab.get("metrics",{})
+        lines.extend(["","NATIVE AUDIO A/B","PASS" if ab.get("passed") else "FINDING",f"RMS delta: {m.get('rms_delta_db','—')} dB  |  relative error: {m.get('relative_error_db','—')} dB",f"Maximum sample error: {m.get('max_sample_error','—')}  |  correlation: {m.get('correlation','—')}",*ab.get("findings",[]),"Matched input; no automatic gain or latency correction. Listening review required."])
     lines.extend(["","ANIMATION SEQUENCES"])
     for s in report["sequences"]:
         lines.append(f"{s['name']}  |  {s['frames']} frames  |  {s['unchanged_transitions']} unchanged transitions"

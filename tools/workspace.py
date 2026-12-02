@@ -10,8 +10,8 @@ from tools.project_audit import PROFILES, sha
 from tools.process_monitor import run_monitored
 from tools.cached_build import validate as validate_build
 
-KINDS={"build-audit":"build-review.json","audit":"quick4-report.json","stress":"stress-review.json","pointer":"regression.json","compat":"compatibility.json","leak":"leak-review.json"}
-TOOLS={"build-audit":"cached_build","audit":"project_audit","stress":"stress_session","pointer":"skelliere_probe","compat":"skelliere_probe","leak":"leak_audit"}
+KINDS={"audio-ab":"audio-ab.json","build-audit":"build-review.json","audit":"quick4-report.json","stress":"stress-review.json","pointer":"regression.json","compat":"compatibility.json","leak":"leak-review.json"}
+TOOLS={"audio-ab":"audio_ab","build-audit":"cached_build","audit":"project_audit","stress":"stress_session","pointer":"skelliere_probe","compat":"skelliere_probe","leak":"leak_audit"}
 ID=re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
 HASH=re.compile(r"[0-9a-f]{64}")
 REV=re.compile(r"[0-9a-f]{40}")
@@ -92,6 +92,11 @@ def prepare(root,job,out):
             if not baseline.is_dir():raise ValueError("Missing baseline directory")
             command+=["--baseline",str(baseline)]
         command+=["--timeout",str(integer(job,"renderer_timeout",240,10,1800))]
+    elif kind=="audio-ab":
+        old,old_marker,old_sha=binary_at(root,job["old_binary"])
+        command+=["render","--old",str(old),"--old-commit",str(old_marker),"--old-sha256",old_sha,"--new",str(binary),"--new-commit",str(marker),"--new-sha256",expected]
+        for name,default,lo,hi in (("factory",7,0,1000),("rate",48000,44100,192000),("block",512,32,2048),("seconds",2,1,10)):
+            command+=["--"+name,str(integer(job,name,default,lo,hi))]
     elif kind=="compat":
         old,old_marker,old_sha=binary_at(root,job["old_binary"])
         if job["old_binary"]["revision"]==job["binary"]["revision"]:raise ValueError("Compatibility requires distinct source revisions")
@@ -152,6 +157,7 @@ def diagnose(kind,report,execution):
         if native.get("nonfinite_samples",0):return "failed","Nonfinite audio output"
         if native.get("deadline_misses",0):return "failed",f"{native['deadline_misses']} callback budget misses"
         if report.get("memory",{}).get("status")=="growth-candidate":return "failed","Sustained RSS growth candidate"
+    if kind=="audio-ab" and report.get("findings"):return "failed","; ".join(report["findings"])
     if execution["exit_code"] or report.get("passed") is not True:return "failed",str(report.get("error","Native test did not pass"))
     return "passed","Native stage passed; visual and DAW review remain separate"
 

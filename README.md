@@ -33,3 +33,6 @@ See [ecosystem QC](docs/ECOSYSTEM_QC.md) for the pinned native renderer replay, 
 
 ## Development workspace
 Use [the workspace profile workflow](docs/WORKSPACE.md) to run pinned native audit, stress, pointer, compatibility and allocation jobs in a single preserved evidence run.
+
+## Ecosystem gates
+See [local discovery, native audio A/B and evidence gates](docs/ECOSYSTEM_GATES.md).

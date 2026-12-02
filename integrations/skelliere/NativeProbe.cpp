@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <memory>
 #include "Stress.h"
+#include <quick4/AudioAB.h>
 using namespace juce;
 static void walk(Component& c,const std::function<void(Component&)>& f){f(c);for(int i=0;i<c.getNumChildComponents();++i)walk(*c.getChildComponent(i),f);}
 static var bounds(Component& c){return quick4::rect(c.getScreenBounds());}
@@ -23,7 +24,9 @@ int main(int argc,char** argv){
     if(argc<3)return 2; ScopedJuceInitialiser_GUI gui; const String mode(argv[1]); const File out(String::fromUTF8(argv[2]));
     if(!out.isDirectory())return 2;
     if(mode=="stress")return (argc>=7&&argc<=9)?stressRun(out,String(argv[3]).getIntValue(),String(argv[4]).getIntValue(),String(argv[5]).getIntValue(),String(argv[6]).getIntValue(),argc>=8?String(argv[7]):String("cycle"),argc==9?String(argv[8]):String("full")):2;
-    auto p=std::make_unique<SkellierProcessor>(); p->prepareToPlay(48000.,512);
+    auto p=std::make_unique<SkellierProcessor>();
+    if(mode=="audio"){if(argc!=7)return 2;int factory=String(argv[3]).getIntValue();if(factory<0||factory>=SkellierProcessor::numFactory())return 2;p->applyFactory(factory);return quick4::renderAB(*p,out,String(argv[4]).getIntValue(),String(argv[5]).getIntValue(),String(argv[6]).getIntValue());}
+    p->prepareToPlay(48000.,512);
     if(mode=="export" || mode=="restore") {
         if(argc!=4)return 2;
         if(mode=="export"){
