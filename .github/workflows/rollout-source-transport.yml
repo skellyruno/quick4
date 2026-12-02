@@ -1,0 +1,65 @@
+name: Quick4 rollout source transport
+on:
+  push:
+    branches: ['cache/rollout-native-source-20261202']
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: skellyruno/skelliere-rack
+          ref: 7133dc9b80afb22de36f9afb56ff5bd4b54bce55
+          path: skelliere-rack
+          persist-credentials: false
+      - name: Archive skelliere-rack
+        run: |
+          set -euo pipefail
+          cd skelliere-rack
+          test "$(git rev-parse HEAD)" = "7133dc9b80afb22de36f9afb56ff5bd4b54bce55"
+          test "$(git rev-parse HEAD^{tree})" = "2fa36f023aec31189e7b538e91113a4b23c0a9b5"
+          mkdir -p /tmp/rollout-source
+          git archive --format=tar.gz --prefix=skelliere-rack/ HEAD > /tmp/rollout-source/skelliere-rack.tar.gz
+          git rev-parse HEAD > /tmp/rollout-source/skelliere-rack.commit
+          git rev-parse HEAD^{tree} > /tmp/rollout-source/skelliere-rack.tree
+      - uses: actions/checkout@v4
+        with:
+          repository: skellyruno/skell-deesser-vst
+          ref: 3dafa09fdb254b7e8a90849124c62c948c98bf87
+          path: skell-deesser-vst
+          persist-credentials: false
+      - name: Archive skell-deesser-vst
+        run: |
+          set -euo pipefail
+          cd skell-deesser-vst
+          test "$(git rev-parse HEAD)" = "3dafa09fdb254b7e8a90849124c62c948c98bf87"
+          test "$(git rev-parse HEAD^{tree})" = "a3368641a96147fdfc90257a39a1dafb9c0d9a03"
+          mkdir -p /tmp/rollout-source
+          git archive --format=tar.gz --prefix=skell-deesser-vst/ HEAD > /tmp/rollout-source/skell-deesser-vst.tar.gz
+          git rev-parse HEAD > /tmp/rollout-source/skell-deesser-vst.commit
+          git rev-parse HEAD^{tree} > /tmp/rollout-source/skell-deesser-vst.tree
+      - uses: actions/checkout@v4
+        with:
+          repository: skellyruno/skell-vst-template
+          ref: 438bc74a86a40bf54cfa8089832a477822c8ccda
+          path: skell-vst-template
+          persist-credentials: false
+      - name: Archive skell-vst-template
+        run: |
+          set -euo pipefail
+          cd skell-vst-template
+          test "$(git rev-parse HEAD)" = "438bc74a86a40bf54cfa8089832a477822c8ccda"
+          mkdir -p /tmp/rollout-source
+          git archive --format=tar.gz --prefix=skell-vst-template/ HEAD > /tmp/rollout-source/skell-vst-template.tar.gz
+          git rev-parse HEAD > /tmp/rollout-source/skell-vst-template.commit
+          git rev-parse HEAD^{tree} > /tmp/rollout-source/skell-vst-template.tree
+      - name: Hash archives
+        run: cd /tmp/rollout-source && sha256sum *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quick4-rollout-exact-source
+          path: /tmp/rollout-source/
+          retention-days: 1
