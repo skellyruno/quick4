@@ -80,7 +80,7 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     folder=Path(folder)
     if not 0<=fraction_limit<=1: raise ValueError("Invalid change fraction limit")
     scenes=scene_files(folder)
-    diagnostic_names=("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json","audio-ab.json","performance-regression.json","campaign.json")
+    diagnostic_names=("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json","audio-ab.json","performance-regression.json","campaign.json","host-review.json","reaper-review.json")
     if not scenes and not any((folder/n).is_file() for n in diagnostic_names): raise ValueError("No native PNG scenes or diagnostic reports in selected directory")
     reference={p.name:p for p in scene_files(baseline)} if baseline else {}
     output={"folder":str(folder.resolve()),"visual_review":"required","scenes":[],"sequences":[],
@@ -135,6 +135,10 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     output["repair_campaign"]=read_json(folder/"campaign.json") if (folder/"campaign.json").is_file() else None
     for key,label in (("perf_regression","Matched performance regression"),("repair_campaign","Repair campaign")):
         if output[key] and output[key].get("passed") is not True:output["warnings"].append(label+" gate not passed")
+    output["external_host"]=read_json(folder/"host-review.json") if (folder/"host-review.json").is_file() else None
+    output["reaper_session"]=read_json(folder/"reaper-review.json") if (folder/"reaper-review.json").is_file() else None
+    for key,label in (("external_host","Independent VST3 host"),("reaper_session","REAPER disposable session")):
+        if output[key] and output[key].get("passed") is not True:output["warnings"].append(label+" gate failed")
     output["process_monitors"]={}
     for name in ("process-monitor.json","save-monitor.json","monitor.json"):
         if (folder/name).is_file(): output["process_monitors"][name]=read_json(folder/name)
@@ -148,7 +152,7 @@ def report_summary(report):
     if not report["warnings"]: lines.append("No structural warnings. Manual visual review remains required.")
     native=report.get("native_checks") or {}
     lines.extend(["","NATIVE CHECKS"])
-    if not native: lines.append("No layout/preset assertions in this diagnostic report." if any(report.get(k) for k in ("stress_review","leak_review","compat_review","pointer_review","build_review","audio_ab","perf_regression","repair_campaign")) else "Native quality checks were not supplied by this renderer.")
+    if not native: lines.append("No layout/preset assertions in this diagnostic report." if any(report.get(k) for k in ("stress_review","leak_review","compat_review","pointer_review","build_review","audio_ab","perf_regression","repair_campaign","external_host","reaper_session")) else "Native quality checks were not supplied by this renderer.")
     for name,row in native.items():
         if not name.startswith(("menu","presets","performance","layout")) or not isinstance(row,dict): continue
         label=name.replace("_"," ").title()
@@ -224,6 +228,21 @@ def report_summary(report):
     if campaign:
         lines.extend(["","REPAIR CAMPAIGN","Candidate: "+str(campaign.get("selected_candidate") or "none accepted")])
         for trial in campaign.get("trials",[]):lines.append(f"{trial['id']}: {'PASS' if trial.get('passed') else 'FINDING'}")
+    host=report.get("external_host")
+    if host:
+        n=host.get("native") or {};lines.extend(["","INDEPENDENT VST3 HOST", "PASS" if host.get("passed") else "FINDING"])
+        lines.append(f"{n.get('plugin','Unknown plugin')}  |  {n.get('instances','—')} instances  |  {n.get('sample_rate','—')} Hz / {n.get('block_size','—')} samples")
+        lines.append(f"Editor opened/closed: {n.get('editor_opens','—')}/{n.get('editor_closes','—')}  |  deadline misses: {n.get('deadline_misses','—')}/{n.get('blocks','—')}")
+        lines.append(f"State parameters checked: {n.get('state_parameters_checked','—')} / {n.get('state_parameters_expected','—')}  |  mismatches: {n.get('state_parameter_failures','—')}")
+        for item in n.get("state_mismatches",[])[:12]:lines.append(f"  {item.get('name','?')} [{item.get('id','?')}]: {item.get('saved','—')} → {item.get('restored','—')}")
+        if isinstance(n.get("max_editor_open_and_settle_ms"),(int,float)):lines.append(f"Slowest open + settle: {n['max_editor_open_and_settle_ms']:.1f} ms  |  close: {n.get('max_editor_close_ms',0):.1f} ms")
+        lines.extend(host.get("findings",[]));lines.append("Actual external VST3 binary. Synthetic paced processing; not a DAW or physical audio device.")
+    reaper=report.get("reaper_session")
+    if reaper:
+        n=reaper.get("native") or {};lines.extend(["","REAPER DISPOSABLE HOST SESSION", "PASS" if reaper.get("passed") else "FINDING", str(n.get("host_version","unverified"))])
+        lines.append(f"Audio device: {n.get('audio_mode','—')}  |  {n.get('sample_rate','—')} Hz / {n.get('block_size','—')} samples")
+        lines.append(f"Editor opened/closed: {n.get('editor_opens','—')}/{n.get('editor_closes','—')}  |  project reopened: {n.get('project_reopened',False)}")
+        lines.extend(reaper.get("findings",[]));lines.append("Actual REAPER dummy-device session; never FL Studio or physical-device certification.")
     lines.extend(["","ANIMATION SEQUENCES"])
     for s in report["sequences"]:
         lines.append(f"{s['name']}  |  {s['frames']} frames  |  {s['unchanged_transitions']} unchanged transitions"
@@ -231,7 +250,7 @@ def report_summary(report):
     if not report["sequences"]: lines.append("No sequence manifest.")
     for name,m in report.get("process_monitors",{}).items():
         lines.append(f"{name}  |  {m['elapsed_s']:.2f} s  |  peak sampled RSS {m['peak_sampled_rss_sum_bytes']/1048576:.1f} MiB  |  observed CPU {m['observed_cpu_s']:.2f} s")
-    diagnostic=stress or leak or pointer or build or perf or ({"source_commit":campaign.get("baseline_commit")} if campaign else {}) or (compat.get("new",{}) if compat else {}) or (ab.get("provenance",{}).get("new",{}) if ab else {})
+    diagnostic=host or reaper or stress or leak or pointer or build or perf or ({"source_commit":campaign.get("baseline_commit")} if campaign else {}) or (compat.get("new",{}) if compat else {}) or (ab.get("provenance",{}).get("new",{}) if ab else {})
     provenance=native or diagnostic or report.get("capture_provenance",{})
     lines.extend(["","PROVENANCE & LIMITATIONS",str(provenance.get("build_note","Compiler settings not supplied in this report.")),
                   "Source marker: "+str(provenance.get("source_commit","unverified")),

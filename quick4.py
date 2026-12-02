@@ -2,7 +2,7 @@
 import sys
 def main():
     if len(sys.argv)>1 and sys.argv[1]=="--self-test":
-        from tools import desktop, native_capture, project_audit, process_monitor, quality_review, stress_session, repair_gate, leak_audit, repair_run, windows_pointer, host_session, workspace, cached_build, audio_ab, discovery, release_gate, vst3_intake, diagnosis, performance_regression, reference_vault, repair_campaign, archive_audit, windows_vst3_build, repo_contract
+        from tools import desktop, native_capture, project_audit, process_monitor, quality_review, stress_session, repair_gate, leak_audit, repair_run, windows_pointer, host_session, workspace, cached_build, audio_ab, discovery, release_gate, vst3_intake, diagnosis, performance_regression, reference_vault, repair_campaign, archive_audit, windows_vst3_build, repo_contract, external_host
         print("Quick4 modules imported");return 0
     if len(sys.argv)>2 and sys.argv[1]=="--quick4-tool":
         name=sys.argv[2]; args=sys.argv[3:]
@@ -50,6 +50,8 @@ def main():
             from tools.windows_vst3_build import main as run
         elif name=="repo_contract":
             from tools.repo_contract import main as run
+        elif name=="external_host":
+            from tools.external_host import main as run
         else:raise SystemExit("Unsupported packaged tool")
         return run(args)
     from tools.desktop import Desktop

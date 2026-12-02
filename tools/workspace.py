@@ -1,7 +1,7 @@
 """One local workspace, reproducible native jobs, immutable evidence.
 
 Profiles contain trusted local executables, not arbitrary shell commands.
-No artifact is downloaded, no production plugin is installed, no host is driven.
+No artifact is downloaded or production plugin installed. External host jobs use an explicitly pinned disposable test process.
 """
 from __future__ import annotations
 import argparse, json, math, os, re, sys, tempfile, time
@@ -9,9 +9,10 @@ from pathlib import Path
 from tools.project_audit import PROFILES, sha, audit_profile, PRESET_PROTOCOLS, RACK_PROTOCOLS
 from tools.process_monitor import run_monitored
 from tools.cached_build import validate as validate_build
+from tools.external_host import module as vst3_module
 
-KINDS={"audio-ab":"audio-ab.json","build-audit":"build-review.json","audit":"quick4-report.json","stress":"stress-review.json","pointer":"regression.json","compat":"compatibility.json","leak":"leak-review.json"}
-TOOLS={"audio-ab":"audio_ab","build-audit":"cached_build","audit":"project_audit","stress":"stress_session","pointer":"skelliere_probe","compat":"skelliere_probe","leak":"leak_audit"}
+KINDS={"external-host":"host-review.json","audio-ab":"audio-ab.json","build-audit":"build-review.json","audit":"quick4-report.json","stress":"stress-review.json","pointer":"regression.json","compat":"compatibility.json","leak":"leak-review.json"}
+TOOLS={"external-host":"external_host","audio-ab":"audio_ab","build-audit":"cached_build","audit":"project_audit","stress":"stress_session","pointer":"skelliere_probe","compat":"skelliere_probe","leak":"leak_audit"}
 ID=re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
 HASH=re.compile(r"[0-9a-f]{64}")
 REV=re.compile(r"[0-9a-f]{40}")
@@ -75,7 +76,22 @@ def prepare(root,job,out):
         return command+["run","--root",str(root),"--job-json",json.dumps(job),"--output",str(out)],integer(job,"timeout",1200,5,14400)
     binary,marker,expected=binary_at(root,job["binary"])
     command+=({"pointer":["pointer"],"compat":["compat"]}.get(kind,[]))
-    if kind=="audit":
+    if kind=="external-host":
+        bundle=path_at(root,job["bundle"])
+        if vst3_module(bundle).resolve()!=binary:raise ValueError("Pinned module is not inside the supplied native VST3 bundle")
+        host,_,host_hash=binary_at(root,job["host"])
+        note=job.get("build_note")
+        if not isinstance(note,str) or not note.strip():raise ValueError("Declare plugin and host build settings")
+        command+=["run","--host",str(host),"--host-sha256",host_hash,"--bundle",str(bundle),"--module-sha256",expected,"--commit-file",str(marker),"--build-note",note]
+        for name,default,lo,hi in (("seconds",25,3,1800),("rate",48000,44100,192000),("block",512,32,2048),("instances",2,1,4),("cycles",5,1,100)):
+            command+=["--"+name,str(integer(job,name,default,lo,hi))]
+        if flag(job,"capture"):
+            if os.name=="nt":raise ValueError("Independent host Windows capture is unavailable")
+            command.append("--capture")
+        if os.name=="nt":
+            if not flag(job,"disposable_desktop"):raise ValueError("Explicit disposable Windows desktop required")
+            command.append("--disposable-desktop")
+    elif kind=="audit":
         plugin=job.get("plugin")
         if plugin not in PROFILES:raise ValueError("Unsupported audited plugin")
         origin=job.get("origin")
@@ -161,6 +177,7 @@ def diagnose(kind,report,execution):
         if native.get("nonfinite_samples",0):return "failed","Nonfinite audio output"
         if native.get("deadline_misses",0):return "failed",f"{native['deadline_misses']} callback budget misses"
         if report.get("memory",{}).get("status")=="growth-candidate":return "failed","Sustained RSS growth candidate"
+    if kind=="external-host" and report.get("findings"):return "failed","; ".join(report["findings"])
     if kind=="audio-ab" and report.get("findings"):return "failed","; ".join(report["findings"])
     if execution["exit_code"] or report.get("passed") is not True:return "failed",str(report.get("error","Native test did not pass"))
     return "passed","Native stage passed; visual and DAW review remain separate"
