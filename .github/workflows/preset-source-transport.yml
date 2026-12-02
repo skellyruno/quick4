@@ -1,0 +1,33 @@
+name: Quick4 exact Preset source transport
+on:
+  push:
+    branches: ['cache/preset-exact-source-20261202']
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: skellyruno/skell-preset-vst
+          ref: ea9340ae1ef31b085ddf7580072d9a9702c5f771
+          persist-credentials: false
+      - name: Verify exact source and archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "ea9340ae1ef31b085ddf7580072d9a9702c5f771"
+          test "$(git rev-parse HEAD^{tree})" = "42d28d4b67b124d9689c9ca1346c2182e6a57bb8"
+          mkdir -p /tmp/exact-preset
+          git archive --format=tar.gz --prefix=plugin/ HEAD > /tmp/exact-preset/plugin.tar.gz
+          git rev-parse HEAD > /tmp/exact-preset/PLUGIN_COMMIT
+          git rev-parse HEAD^{tree} > /tmp/exact-preset/PLUGIN_TREE
+          cd /tmp/exact-preset
+          sha256sum plugin.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Preset-exact-source
+          path: /tmp/exact-preset/
+          retention-days: 1
