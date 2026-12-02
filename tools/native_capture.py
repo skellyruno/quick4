@@ -134,9 +134,12 @@ def main(argv=None):
         expected = RACKSTRIP if a.protocol == "rackstrip" else a.scene
         if not expected:
             raise ValueError("Specify expected --scene filenames")
+        # RackStrip declares JUCE directly through FetchContent, not JUCE_PATH.
+        juce_paths = [f"-DFETCHCONTENT_SOURCE_DIR_JUCE={juce}"]
+        if a.protocol != "rackstrip":
+            juce_paths.append(f"-DJUCE_PATH={juce}")
         run(["cmake", "-S", project, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-             "-DFETCHCONTENT_FULLY_DISCONNECTED=ON", f"-DJUCE_PATH={juce}",
-             f"-DFETCHCONTENT_SOURCE_DIR_JUCE={juce}", f"-D{a.enable}=ON", *defines])
+             "-DFETCHCONTENT_FULLY_DISCONNECTED=ON", *juce_paths, f"-D{a.enable}=ON", *defines])
         run(["cmake", "--build", build, "--target", a.target, "--parallel", a.jobs])
         suffix = ".exe" if os.name == "nt" else ""
         candidates = [p for p in build.rglob(a.target + suffix) if p.is_file() and os.access(p, os.X_OK)]
