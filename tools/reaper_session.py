@@ -78,13 +78,15 @@ local function tick()
     else reaper.defer(tick) end
   end)
 end
-run(function()
-  check(root and evidence and product and parameter and seconds and cycles,"Missing isolated session configuration")
-  check(reaper.GetResourcePath()==root,"Unexpected resource directory: refusing user project interaction")
-  local _,filename=reaper.EnumProjects(-1,"")
-  check(filename=="" and reaper.CountTracks(0)==0,"Expected a new empty project")
-  safe=true
+local audio_deadline
+local function begin_session()
+  run(function()
   local ok,mode=reaper.GetAudioDeviceInfo("MODE");result.audio_mode=mode or ""
+  result.audio_running=reaper.Audio_IsRunning()
+  if not ok or result.audio_running==0 then
+    check(reaper.time_precise()<audio_deadline,"Dummy audio failed to initialize within startup deadline")
+    reaper.defer(begin_session);return
+  end
   check(ok and mode:lower():find("dummy",1,true),"Expected dummy audio device")
   local sr,rate=reaper.GetAudioDeviceInfo("SRATE");local bs,block=reaper.GetAudioDeviceInfo("BSIZE")
   check(sr and bs and tonumber(rate) and tonumber(block),"Could not read actual device settings")
@@ -129,6 +131,17 @@ run(function()
   reaper.UpdateArrange();reaper.OnPlayButton()
   start=reaper.time_precise();next_event=start+0.5;phase="open"
   reaper.defer(tick)
+  end)
+end
+run(function()
+  check(root and evidence and product and parameter and seconds and cycles,"Missing isolated session configuration")
+  check(reaper.GetResourcePath()==root,"Unexpected resource directory: refusing user project interaction")
+  local _,filename=reaper.EnumProjects(-1,"")
+  check(filename=="" and reaper.CountTracks(0)==0,"Expected a new empty project")
+  safe=true
+  reaper.Audio_Init()
+  audio_deadline=reaper.time_precise()+10
+  reaper.defer(begin_session)
 end)
 '''
 
@@ -148,7 +161,7 @@ def read_native(path):
         k,v=line.split("\t",1)
         if k in values:raise ValueError("Duplicate REAPER report key")
         values[k]=v
-    for k in ("editor_opens","editor_closes","instances","sample_rate","block_size"):
+    for k in ("editor_opens","editor_closes","instances","sample_rate","block_size","audio_running"):
         if k in values:values[k]=int(float(values[k]))
     for k in ("peak","play_seconds","saved_value","restored_value","recall_error"):
         if k in values:values[k]=float(values[k])

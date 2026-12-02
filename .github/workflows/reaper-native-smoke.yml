@@ -38,6 +38,12 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
+      - name: Restore exact native plugin build cache
+        id: plugin-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: plugin-build
+          key: reaper-linux-O2-3dafa09-29396c22-v1-${{ runner.os }}-${{ runner.arch }}
       - name: Build actual exact-revision Linux VST3
         run: |
           set -euo pipefail
@@ -46,6 +52,12 @@ jobs:
           cmake -S plugin -B plugin-build -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG' '-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG' -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DJUCE_PATH="$PWD/juce" -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DSKELLY_DEESSER_BUILD_UI_RENDERER=OFF
           cmake --build plugin-build --target SkellyDeEsser_VST3 --parallel 2
           git -C plugin rev-parse HEAD > plugin.commit
+      - name: Preserve verified build cache for retries
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: plugin-build
+          key: reaper-linux-O2-3dafa09-29396c22-v1-${{ runner.os }}-${{ runner.arch }}
       - name: Actual REAPER project, playback and editor lifecycle
         run: |
           set -euo pipefail
