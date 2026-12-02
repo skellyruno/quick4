@@ -15,6 +15,7 @@ from tools.quick4_projects import PROJECTS
 from tools.project_audit import PROFILES
 from tools.workspace import read_profile, doctor, pin_audit, save_profile
 from tools.project_audit import sha
+from tools.reference_vault import Vault
 
 ROOT=Path(__file__).resolve().parents[1]
 BG="#14171b"; PANEL="#20252b"; INK="#e9edf0"; DIM="#9ba7b2"; ACCENT="#b9cdb9"
@@ -50,9 +51,9 @@ class Desktop(tk.Tk):
         ttk.Label(self,textvariable=self.status,style="Muted.TLabel",padding=(20,4)).pack(fill="x",side="bottom")
         self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=20,pady=(0,6))
         self.review_tab=ttk.Frame(self.tabs,padding=14); self.capture_tab=ttk.Frame(self.tabs,padding=14)
-        self.metrics_tab=ttk.Frame(self.tabs,padding=14); self.audit_tab=ttk.Frame(self.tabs,padding=14); self.workspace_tab=ttk.Frame(self.tabs,padding=14)
-        for t,n in [(self.workspace_tab,"01  Workspace"),(self.review_tab,"02  Evidence"),(self.capture_tab,"03  Capture"),(self.audit_tab,"04  Skell audit"),(self.metrics_tab,"05  Results")]: self.tabs.add(t,text=n)
-        self.make_review(); self.make_capture(); self.make_audit(); self.make_metrics(); self.make_workspace()
+        self.metrics_tab=ttk.Frame(self.tabs,padding=14); self.audit_tab=ttk.Frame(self.tabs,padding=14); self.workspace_tab=ttk.Frame(self.tabs,padding=14); self.references_tab=ttk.Frame(self.tabs,padding=14)
+        for t,n in [(self.workspace_tab,"01  Workspace"),(self.review_tab,"02  Evidence"),(self.capture_tab,"03  Capture"),(self.audit_tab,"04  Skell audit"),(self.metrics_tab,"05  Results"),(self.references_tab,"06  References")]: self.tabs.add(t,text=n)
+        self.make_review(); self.make_capture(); self.make_audit(); self.make_metrics(); self.make_workspace(); self.make_references()
         if initial:self.tabs.select(self.review_tab)
         self.protocol("WM_DELETE_WINDOW",self.close)
         self._poll_id=self.after(100,self.poll)
@@ -65,6 +66,49 @@ class Desktop(tk.Tk):
     def browse(self,var,chooser):
         result=chooser()
         if result: var.set(result)
+    def make_references(self):
+        f=self.references_tab
+        ttk.Label(f,text="Historical reference library",font=("Segoe UI",16,"bold")).pack(anchor="w",pady=(0,6))
+        ttk.Label(f,text="Local checksum-verified preset snapshots and native audio renders",style="Muted.TLabel").pack(anchor="w")
+        fields=ttk.Frame(f);fields.pack(fill="x",pady=10)
+        self.ref_path=tk.StringVar()
+        self.path_row(fields,"Reference vault",self.ref_path,filedialog.askdirectory,0)
+        bar=ttk.Frame(f);bar.pack(fill="x",pady=(0,8))
+        self.ref_summary=tk.StringVar(value="Choose an existing reference vault")
+        ttk.Label(bar,textvariable=self.ref_summary).pack(side="left")
+        ttk.Button(bar,text="Verify & load",command=self.load_references).pack(side="right")
+        self.ref_rows=ttk.Treeview(f,columns=("kind","revision","detail"),show="tree headings",selectmode="browse")
+        self.ref_rows.heading("#0",text="Fixture");self.ref_rows.column("#0",width=205,minwidth=140)
+        for key,label,width in (("kind","Type",140),("revision","Revision",90),("detail","Evidence",280)):
+            self.ref_rows.heading(key,text=label);self.ref_rows.column(key,width=width,minwidth=70,stretch=key=="detail")
+        scroll=ttk.Scrollbar(f,orient="vertical",command=self.ref_rows.yview);scroll.pack(side="right",fill="y");self.ref_rows.configure(yscrollcommand=scroll.set)
+        self.ref_rows.pack(fill="both",expand=True)
+        self.ref_detail=tk.StringVar(value="Select an entry to inspect its identity")
+        ttk.Label(f,textvariable=self.ref_detail,wraplength=840).pack(fill="x",pady=8)
+        self.ref_rows.bind("<<TreeviewSelect>>",self.reference_selected)
+        self.ref_entries={}
+    def load_references(self):
+        if self.busy:return
+        path=Path(self.ref_path.get()).expanduser()
+        if not (path/"references.sqlite3").is_file():self.status.set("Choose an existing Quick4 reference database");return
+        self.busy=True;self.status.set("Verifying historical reference objects…")
+        def job():
+            try:
+                with Vault(path) as vault:self.events.put(("references",(vault.verify(),vault.rows())))
+            except Exception as exc:self.events.put(("error",str(exc)))
+        threading.Thread(target=job,daemon=True).start()
+    def install_references(self,value):
+        result,rows=value;self.ref_rows.delete(*self.ref_rows.get_children());self.ref_entries={r["id"]:r for r in rows}
+        for r in rows:
+            m=r["metadata"]
+            detail=(str(m.get("parameter_count","?"))+" parameter IDs; "+("state bytes" if m.get("restorable_bytes") else "snapshot only")) if r["kind"].startswith("preset") else f"{m.get('sample_rate','?')} Hz / {m.get('block_size','?')} samples"
+            self.ref_rows.insert("","end",iid=r["id"],text=r["fixture"],values=(r["kind"],r["revision"][:7],detail))
+        self.ref_summary.set(f"{result['references']} references • {result['objects']} objects • "+("verified" if result["passed"] else "integrity finding"))
+        self.status.set("Local references verified • no DAW certification" if result["passed"] else "Reference integrity findings: "+str(result["findings"][:2]))
+    def reference_selected(self,_=None):
+        ids=self.ref_rows.selection()
+        if ids:
+            r=self.ref_entries[ids[0]];self.ref_detail.set(f"{r['project']}  |  {r['revision']}  |  {len(r['files'])} evidence files")
     def make_workspace(self):
         f=self.workspace_tab
         ttk.Label(f,text="Development workspace",font=("Segoe UI",16,"bold")).pack(anchor="w",pady=(0,6))
@@ -145,7 +189,7 @@ class Desktop(tk.Tk):
         evidence=self.workspace_entries.get(name,{}).get("evidence",name)
         folder=(self.workspace_root/evidence).resolve()
         if not folder.is_relative_to(self.workspace_root.resolve()):return
-        if folder.is_dir() and (any(folder.glob("*.png")) or any((folder/n).is_file() for n in ("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json","audio-ab.json"))):
+        if folder.is_dir() and (any(folder.glob("*.png")) or any((folder/n).is_file() for n in ("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json","audio-ab.json","performance-regression.json","campaign.json"))):
             self.folder.set(str(folder));self.baseline.set("");self.tabs.select(self.review_tab);self.refresh()
         else:
             log=self.workspace_root/(name+".log")
@@ -397,6 +441,8 @@ class Desktop(tk.Tk):
             try: kind,value=self.events.get_nowait()
             except queue.Empty: break
             if kind=="log": self.write(self.active_log,value)
+            elif kind=="references":
+                self.busy=False;self.install_references(value)
             elif kind=="review":
                 self.busy=False; self.install_report(value)
             elif kind=="error":

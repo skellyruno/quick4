@@ -36,3 +36,6 @@ Use [the workspace profile workflow](docs/WORKSPACE.md) to run pinned native aud
 
 ## Ecosystem gates
 See [local discovery, native audio A/B and evidence gates](docs/ECOSYSTEM_GATES.md).
+
+## Reference and performance control
+See [historical vault, matched performance and repair campaigns](docs/REFERENCE_AND_PERFORMANCE.md).

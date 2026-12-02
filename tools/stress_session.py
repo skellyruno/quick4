@@ -4,6 +4,7 @@ from pathlib import Path
 from tools.skelliere_probe import identity, isolated_env, write
 from tools.project_audit import prefix
 from tools.process_monitor import run_monitored
+from tools.performance_regression import machine_signature
 
 def growth(samples, warmup=5, min_seconds=10, threshold_mib=16):
     # Ignore exiting/empty processes, startup, and one-off high-water peaks.
@@ -35,7 +36,7 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="quick4-stress-") as temp:
             monitor=run_monitored([*prefix(),binary,"stress",out,str(a.seconds),str(a.rate),str(a.block),str(a.instances),a.editor_mode,a.rack_variant],out/"native.log",out/"monitor.json",timeout=a.seconds*3+90,env=isolated_env(Path(temp)),cwd=temp)
         native=json.loads((out/"stress.json").read_text()) if (out/"stress.json").exists() else None
-        result={**prov,"build_note":a.build_note,"native":native,"memory":growth(monitor["samples"]),"exit_code":monitor["exit_code"],"timed_out":monitor["timed_out"],"host_validation":"not performed","visual_review":"required"}
+        result={**prov,"measurement_environment":machine_signature(),"build_note":a.build_note,"native":native,"memory":growth(monitor["samples"]),"exit_code":monitor["exit_code"],"timed_out":monitor["timed_out"],"host_validation":"not performed","visual_review":"required"}
         result["passed"]=bool(native and native.get("passed") is True and not monitor["timed_out"] and monitor["exit_code"]==0 and result["memory"]["status"]!="growth-candidate")
         write(out/"stress-review.json",result);print(json.dumps(result,indent=2));return 0 if result["passed"] else 1
     except (OSError,ValueError,KeyError,RuntimeError) as exc:print(str(exc),file=sys.stderr);return 1

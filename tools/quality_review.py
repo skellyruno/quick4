@@ -80,7 +80,7 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     folder=Path(folder)
     if not 0<=fraction_limit<=1: raise ValueError("Invalid change fraction limit")
     scenes=scene_files(folder)
-    diagnostic_names=("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json","audio-ab.json")
+    diagnostic_names=("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json","audio-ab.json","performance-regression.json","campaign.json")
     if not scenes and not any((folder/n).is_file() for n in diagnostic_names): raise ValueError("No native PNG scenes or diagnostic reports in selected directory")
     reference={p.name:p for p in scene_files(baseline)} if baseline else {}
     output={"folder":str(folder.resolve()),"visual_review":"required","scenes":[],"sequences":[],
@@ -131,6 +131,10 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
         if output[name] and output[name].get("passed") is not True:output["warnings"].append(name.replace("_review","")+" native gate failed")
     output["audio_ab"]=read_json(folder/"audio-ab.json") if (folder/"audio-ab.json").is_file() else None
     if output["audio_ab"] and output["audio_ab"].get("passed") is not True:output["warnings"].append("Native audio A/B gate failed")
+    output["perf_regression"]=read_json(folder/"performance-regression.json") if (folder/"performance-regression.json").is_file() else None
+    output["repair_campaign"]=read_json(folder/"campaign.json") if (folder/"campaign.json").is_file() else None
+    for key in ("perf_regression","repair_campaign"):
+        if output[key] and output[key].get("passed") is not True:output["warnings"].append(key+" gate not passed")
     output["process_monitors"]={}
     for name in ("process-monitor.json","save-monitor.json","monitor.json"):
         if (folder/name).is_file(): output["process_monitors"][name]=read_json(folder/name)
@@ -206,6 +210,20 @@ def report_summary(report):
     if ab:
         m=ab.get("metrics",{})
         lines.extend(["","NATIVE AUDIO A/B","PASS" if ab.get("passed") else "FINDING",f"RMS delta: {m.get('rms_delta_db','—')} dB  |  relative error: {m.get('relative_error_db','—')} dB",f"Maximum sample error: {m.get('max_sample_error','—')}  |  correlation: {m.get('correlation','—')}",*ab.get("findings",[]),f"Baseline latency: {ab.get('baseline',{}).get('latency_samples','—')} samples  |  candidate: {ab.get('candidate',{}).get('latency_samples','—')} samples", "Matched input; no automatic gain or latency correction. Listening review required."])
+    perf=report.get("perf_regression")
+    if perf:
+        lines.extend(["","PERFORMANCE REGRESSION","PASS" if perf.get("passed") else "FINDING / NOT ACCEPTED"])
+        for label in ("baseline","candidate"):
+            row=perf.get(label,{})
+            lines.append(f"{label.title()}: {row.get('runs','?')} runs; {row.get('deadline_misses','?')} misses / {row.get('blocks','?')} blocks")
+        for k,row in perf.get("changes",{}).items():
+            change=row.get("percent")
+            lines.append(f"{k}: {change:+.2f}% (limit {row['limit_percent']}%)" if isinstance(change,(int,float)) else k+": unverified")
+        lines.extend(perf.get("findings",[]));lines.append(perf.get("scope",""))
+    campaign=report.get("repair_campaign")
+    if campaign:
+        lines.extend(["","REPAIR CAMPAIGN","Candidate: "+str(campaign.get("selected_candidate") or "none accepted")])
+        for trial in campaign.get("trials",[]):lines.append(f"{trial['id']}: {'PASS' if trial.get('passed') else 'FINDING'}")
     lines.extend(["","ANIMATION SEQUENCES"])
     for s in report["sequences"]:
         lines.append(f"{s['name']}  |  {s['frames']} frames  |  {s['unchanged_transitions']} unchanged transitions"

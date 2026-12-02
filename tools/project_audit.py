@@ -7,6 +7,14 @@ from tools.quality_review import review
 from tools.process_monitor import run_monitored
 
 PROFILES={
+    "skell-separator-vst":{
+        "target":"SkellSeparatorUIRenderer","option":"SKELL_BUILD_UI_RENDERER",
+        "required":[n+".png" for n in ("compact-classical","compact-bypass","compact-voice-solo","compact-neural","standard-classical","large-classical","compact-guided-tour","large-guided-tour")],
+        "aux_required":[],"save_check":False},
+    "skell-spectre-vst":{
+        "target":"SkellSpectreUIRenderer","option":"SKELL_BUILD_UI_RENDERER",
+        "required":[f"{m}-{w}.png" for w in (704,880,1440) for m in ("basic","expert")]+[n+".png" for n in ("bypass-880","slot-b-880","selected-880","expert-bypass-704","tour-basic-704","tour-basic-880","tour-basic-1440","tour-expert-880")],
+        "aux_required":["contact-sheet.png"],"save_check":False},
     "skelliere-rack":{
         "target":"SkelliereRackUIRenderer","option":"SKELLIERE_BUILD_UI_RENDERER",
         "required":["approved_studio.png","studio_edit.png","library_hidden.png","studio_midnight.png","guard_on.png","rack_70.png"],
