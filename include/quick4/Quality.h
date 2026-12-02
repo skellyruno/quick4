@@ -22,8 +22,13 @@ struct Target {
     juce::String id;
     juce::Component::SafePointer<juce::Component> component;
     bool allowClipped = false; // Explicitly scrollable or intentionally clipped controls only.
+    bool painted = false;
+    juce::Rectangle<int> localArea;
     Target(juce::String name, juce::Component& c, bool clipped = false)
         : id(std::move(name)), component(&c), allowClipped(clipped) {}
+    // A named region drawn by an actual owner component, in its local coordinates.
+    Target(juce::String name, juce::Component& owner, juce::Rectangle<int> region, bool clipped = false)
+        : id(std::move(name)), component(&owner), allowClipped(clipped), painted(true), localArea(region) {}
 };
 struct LayoutPair { juce::String first, second; };
 inline juce::var inspectLayout(juce::Component& root, const std::vector<Target>& targets,
@@ -41,7 +46,7 @@ inline juce::var inspectLayout(juce::Component& root, const std::vector<Target>&
         if (t.id.isEmpty() || bounds.count(t.id) || !c || (c != &root && !root.isParentOf(c))) {
             issue("invalid-target", t.id, "Missing, duplicate or detached target"); continue;
         }
-        auto full = root.getLocalArea(c,c->getLocalBounds());
+        auto full = root.getLocalArea(c,t.painted?t.localArea:c->getLocalBounds());
         auto visible = full.getIntersection(root.getLocalBounds());
         bool shown = true;
         for (auto* node = c; node != nullptr && node != &root; node = node->getParentComponent()) {
@@ -50,7 +55,7 @@ inline juce::var inspectLayout(juce::Component& root, const std::vector<Target>&
         }
         bounds.emplace(t.id, Bounds{full,visible,shown});
         auto row = object(); put(row,"id",t.id); put(row,"bounds",rect(full)); put(row,"visible_bounds",rect(visible));
-        put(row,"visible",shown); rows.add(row);
+        put(row,"visible",shown); put(row,"painted_region",t.painted); rows.add(row);
         if (shown && (full.isEmpty() || (!t.allowClipped && visible != full)))
             issue("clipping",t.id,"Control is zero-size or extends beyond visible ancestor bounds",full);
     }
@@ -186,9 +191,11 @@ inline juce::var profile(const std::vector<juce::AudioProcessor*>& processors, P
 inline juce::var captureSequence(juce::Component& editor, const juce::File& directory, int frames,
     const std::function<void(int)>& advance) {
     auto report=object(); juce::StringArray errors; juce::Array<juce::var> rows;
-    if(frames<2 || frames>120 || !advance || directory.exists() || directory.createDirectory().failed()) {
+    bool created = false;
+    if(frames<2 || frames>120 || !advance || editor.getLocalBounds().isEmpty() || directory.exists() || directory.createDirectory().failed()) {
         errors.add("Sequence requires 2–120 frames and a new output directory");
     } else {
+        created = true;
         const auto start=std::chrono::steady_clock::now();
         for(int i=0;i<frames;++i) {
             advance(i);
@@ -204,7 +211,7 @@ inline juce::var captureSequence(juce::Component& editor, const juce::File& dire
         }
     }
     put(report,"frames",juce::var(rows)); put(report,"errors",strings(errors)); put(report,"passed",errors.isEmpty() && rows.size()==frames);
-    if(directory.isDirectory() && !directory.getChildFile("sequence.json").exists())
+    if(created && !directory.getChildFile("sequence.json").exists())
         if(!directory.getChildFile("sequence.json").replaceWithText(juce::JSON::toString(report,false))) {
             errors.add("Could not write sequence manifest"); put(report,"errors",strings(errors)); put(report,"passed",false);
         }

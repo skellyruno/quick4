@@ -21,35 +21,39 @@ class Desktop(tk.Tk):
         self.title("Quick4 | Native quality control")
         self.geometry("1160x800"); self.minsize(960,660); self.configure(bg=BG)
         self.style=ttk.Style(self); self.style.theme_use("clam")
-        self.style.configure(".",background=PANEL,foreground=INK,fieldbackground=BG,font=("Segoe UI",10))
+        self.style.configure(".",background=PANEL,foreground=INK,fieldbackground=BG,bordercolor="#373e45",lightcolor="#373e45",darkcolor="#373e45",troughcolor="#30373e",font=("Segoe UI",10))
         self.style.configure("TFrame",background=BG)
         self.style.configure("TLabel",background=BG,foreground=INK)
         self.style.configure("Muted.TLabel",foreground=DIM)
         self.style.configure("Title.TLabel",font=("Segoe UI",22,"bold"),foreground=ACCENT)
-        self.style.configure("TButton",padding=(12,7))
+        self.style.configure("TButton",padding=(12,5))
+        self.style.map("TButton",background=[("active","#394740"),("disabled","#25292e")],foreground=[("disabled",DIM)])
+        self.style.map("TCombobox",fieldbackground=[("readonly",PANEL)],foreground=[("readonly",INK)],selectbackground=[("readonly",PANEL)],selectforeground=[("readonly",INK)])
+        self.option_add("*TCombobox*Listbox.background",PANEL); self.option_add("*TCombobox*Listbox.foreground",INK)
         self.style.configure("Treeview",background=PANEL,fieldbackground=PANEL,foreground=INK,rowheight=27)
         self.style.map("Treeview",background=[("selected","#415949")])
         self.style.configure("TNotebook",background=BG,borderwidth=0)
-        self.style.configure("TNotebook.Tab",padding=(16,9))
+        self.style.configure("TNotebook.Tab",padding=(16,8),background=PANEL,foreground=DIM)
+        self.style.map("TNotebook.Tab",background=[("selected","#415949"),("active","#303c36")],foreground=[("selected",INK),("active",INK)])
         self.events=queue.Queue(); self.busy=False; self.report=None; self.photo=None
         self.folder=tk.StringVar(value=str(initial or "")); self.baseline=tk.StringVar()
         self.status=tk.StringVar(value="Ready • local evidence only")
-        header=ttk.Frame(self,padding=(22,15)); header.pack(fill="x")
+        header=ttk.Frame(self,padding=(22,10)); header.pack(fill="x")
         ttk.Label(header,text="QUICK4",style="Title.TLabel").pack(side="left")
         ttk.Label(header,text="NATIVE QUALITY CONTROL  /  REVIEW REQUIRED",style="Muted.TLabel").pack(side="right")
-        self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=20,pady=(0,12))
+        ttk.Label(self,textvariable=self.status,style="Muted.TLabel",padding=(20,4)).pack(fill="x",side="bottom")
+        self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=20,pady=(0,6))
         self.review_tab=ttk.Frame(self.tabs,padding=14); self.capture_tab=ttk.Frame(self.tabs,padding=14)
         self.metrics_tab=ttk.Frame(self.tabs,padding=14)
         for t,n in [(self.review_tab,"01  Evidence review"),(self.capture_tab,"02  Native capture"),(self.metrics_tab,"03  Test results")]: self.tabs.add(t,text=n)
         self.make_review(); self.make_capture(); self.make_metrics()
-        ttk.Label(self,textvariable=self.status,style="Muted.TLabel",padding=(20,4)).pack(fill="x",side="bottom")
         self.protocol("WM_DELETE_WINDOW",self.close)
         self.after(100,self.poll)
         if initial: self.after(100,self.refresh)
     def path_row(self,parent,label,var,chooser,row):
-        ttk.Label(parent,text=label).grid(row=row,column=0,sticky="w",padx=(0,10),pady=4)
-        ttk.Entry(parent,textvariable=var).grid(row=row,column=1,sticky="ew",pady=4)
-        ttk.Button(parent,text="Browse",command=lambda:self.browse(var,chooser)).grid(row=row,column=2,padx=(8,0),pady=4)
+        ttk.Label(parent,text=label).grid(row=row,column=0,sticky="w",padx=(0,10),pady=2)
+        ttk.Entry(parent,textvariable=var).grid(row=row,column=1,sticky="ew",pady=2)
+        ttk.Button(parent,text="Browse",command=lambda:self.browse(var,chooser)).grid(row=row,column=2,padx=(8,0),pady=2)
         parent.columnconfigure(1,weight=1)
     def browse(self,var,chooser):
         result=chooser()
@@ -64,13 +68,15 @@ class Desktop(tk.Tk):
         ttk.Button(bar,text="Export report",command=self.export).pack(side="right",padx=(8,0))
         ttk.Button(bar,text="Analyze",command=self.refresh).pack(side="right")
         body=ttk.Panedwindow(f,orient="horizontal"); body.pack(fill="both",expand=True)
-        left=ttk.Frame(body,padding=(0,0,6,0)); right=ttk.Frame(body); body.add(left,weight=1); body.add(right,weight=3)
+        left=ttk.Frame(body,padding=(0,0,6,0)); right=ttk.Frame(body); body.add(left,weight=0); body.add(right,weight=1)
         self.scenes=ttk.Treeview(left,columns=("status",),show="tree headings",selectmode="browse")
         self.scenes.heading("#0",text="Scene"); self.scenes.heading("status",text="Check")
         self.scenes.column("#0",width=170,minwidth=100); self.scenes.column("status",width=82,minwidth=70,stretch=False)
+        scroll=ttk.Scrollbar(left,orient="vertical",command=self.scenes.yview); scroll.pack(side="right",fill="y"); self.scenes.configure(yscrollcommand=scroll.set)
         self.scenes.pack(fill="both",expand=True); self.scenes.bind("<<TreeviewSelect>>",self.show_selected)
-        self.image_label=ttk.Label(right,text="No scene selected",style="Muted.TLabel")
-        self.image_label.pack(fill="x",pady=(0,6))
+        previewbar=ttk.Frame(right); previewbar.pack(fill="x",pady=(0,6))
+        self.image_label=ttk.Label(previewbar,text="No scene selected",style="Muted.TLabel"); self.image_label.pack(side="left")
+        ttk.Button(previewbar,text="Full size",command=self.full_size).pack(side="right")
         self.canvas=tk.Canvas(right,bg="#101215",highlightthickness=0); self.canvas.pack(fill="both",expand=True)
         self.canvas.bind("<Configure>",lambda _:self.redraw())
         self.current_path=None
@@ -83,20 +89,23 @@ class Desktop(tk.Tk):
         f=self.capture_tab
         ttk.Label(f,text="Build a real local editor",font=("Segoe UI",16,"bold")).pack(anchor="w",pady=(0,8))
         ttk.Label(f,text="Use a clean, trusted local source checkout and the matching offline JUCE tree.",style="Muted.TLabel").pack(anchor="w")
-        fields=ttk.Frame(f); fields.pack(fill="x",pady=14)
+        fields=ttk.Frame(f); fields.pack(fill="x",pady=(8,4))
         self.inputs={name:tk.StringVar() for name in ("project","juce","build","output","core","version","target","option","scenes","defines")}
         self.mode=tk.StringVar(value="External • RackStrip"); ttk.Label(fields,text="Renderer profile").grid(row=0,column=0,sticky="w")
         modes=["External • RackStrip","External • manifest"]+sorted(PROJECTS)
         mode=ttk.Combobox(fields,textvariable=self.mode,values=modes,state="readonly"); mode.grid(row=0,column=1,sticky="ew"); mode.bind("<<ComboboxSelected>>",lambda _:self.profile_defaults())
         for i,(key,label) in enumerate([("project","Source checkout"),("juce","JUCE source"),("build","Build cache"),("output","New evidence folder"),("core","SkellCore (if needed)")],1):
             self.path_row(fields,label,self.inputs[key],filedialog.askdirectory,i)
-        for i,(key,label) in enumerate([("version","JUCE version (optional)"),("target","CMake target"),("option","CMake enable option"),("scenes","Expected scenes (comma-separated)"),("defines","Local defines (one per ; )")],6):
-            ttk.Label(fields,text=label).grid(row=i,column=0,sticky="w",pady=3)
-            ttk.Entry(fields,textvariable=self.inputs[key]).grid(row=i,column=1,columnspan=2,sticky="ew",pady=3)
+        advanced=ttk.Frame(f); advanced.pack(fill="x",pady=(0,6))
+        advanced.columnconfigure(1,weight=1); advanced.columnconfigure(3,weight=1)
+        for i,(key,label) in enumerate([("version","JUCE version"),("target","CMake target"),("option","Enable option"),("scenes","Scenes (comma-separated)"),("defines","Defines (separate with ;)")]):
+            row,col=divmod(i,2); col*=2
+            ttk.Label(advanced,text=label).grid(row=row,column=col,sticky="w",padx=(0,8),pady=2)
+            ttk.Entry(advanced,textvariable=self.inputs[key]).grid(row=row,column=col+1,columnspan=3 if i==4 else 1,sticky="ew",padx=(0,8),pady=2)
         self.profile_defaults()
-        self.run_button=ttk.Button(f,text="Build & capture",command=self.run_capture); self.run_button.pack(anchor="e")
-        self.log=tk.Text(f,height=8,bg="#101215",fg=INK,insertbackground=INK,wrap="word",font=("TkFixedFont",10),state="disabled")
-        self.log.pack(fill="both",expand=True,pady=(12,0))
+        self.run_button=ttk.Button(f,text="Build & capture",command=self.run_capture); self.run_button.pack(side="bottom",anchor="e",pady=(4,0))
+        self.log=tk.Text(f,height=3,bg="#101215",fg=INK,insertbackground=INK,wrap="word",font=("TkFixedFont",10),state="disabled")
+        self.log.pack(fill="both",expand=True,pady=(4,0))
     def profile_defaults(self):
         m=self.mode.get(); item=PROJECTS.get(m)
         self.inputs["target"].set(item["target"] if item else "Snapshot" if m.endswith("RackStrip") else "")
@@ -105,6 +114,7 @@ class Desktop(tk.Tk):
     def make_metrics(self):
         ttk.Label(self.metrics_tab,text="Native checks & review findings",font=("Segoe UI",16,"bold")).pack(anchor="w",pady=(0,10))
         self.metrics=tk.Text(self.metrics_tab,bg=PANEL,fg=INK,wrap="word",font=("TkFixedFont",10),state="disabled")
+        scroll=ttk.Scrollbar(self.metrics_tab,orient="vertical",command=self.metrics.yview); scroll.pack(side="right",fill="y"); self.metrics.configure(yscrollcommand=scroll.set)
         self.metrics.pack(fill="both",expand=True)
     def write(self,widget,text,clear=False):
         widget.configure(state="normal")
@@ -145,7 +155,8 @@ class Desktop(tk.Tk):
         if key.startswith("s"):
             self.sequence=None; self.scrub.state(["disabled"]); self.frame_label.configure(text="Animation: select a sequence")
             row=self.report["scenes"][idx]; self.current_path=root/row["file"]
-            self.image_label.configure(text=f"{row['file']}  |  {row['size'][0]} × {row['size'][1]}")
+            c=row.get("comparison"); comparison="" if not c else f"  •  {c['changed_fraction']:.2%} changed" if c["same_size"] else "  •  dimensions changed"
+            self.image_label.configure(text=f"{row['file']}  |  {row['size'][0]} × {row['size'][1]}"+comparison)
         else:
             s=self.report["sequences"][idx]; names=[s["transitions"][0]["from"]]+[x["to"] for x in s["transitions"]]
             self.sequence=[root/s["name"]/n for n in names]
@@ -165,6 +176,17 @@ class Desktop(tk.Tk):
             self.photo=ImageTk.PhotoImage(image); self.canvas.delete("all")
             self.canvas.create_image(self.canvas.winfo_width()/2,self.canvas.winfo_height()/2,image=self.photo)
         except Exception as exc: self.status.set(f"Preview failed: {exc}")
+    def full_size(self):
+        if not self.current_path: return
+        try: image=load_image(self.current_path)
+        except (OSError,ValueError) as exc: self.status.set(str(exc)); return
+        window=tk.Toplevel(self); window.title(self.current_path.name+" • 100%")
+        window.geometry(f"{min(image.width+24,1000)}x{min(image.height+24,800)}")
+        canvas=tk.Canvas(window,bg="#101215",highlightthickness=0,scrollregion=(0,0,image.width,image.height))
+        x=ttk.Scrollbar(window,orient="horizontal",command=canvas.xview); x.pack(side="bottom",fill="x")
+        y=ttk.Scrollbar(window,orient="vertical",command=canvas.yview); y.pack(side="right",fill="y")
+        canvas.configure(xscrollcommand=x.set,yscrollcommand=y.set); canvas.pack(fill="both",expand=True)
+        canvas.photo=ImageTk.PhotoImage(image); canvas.create_image(0,0,anchor="nw",image=canvas.photo)
     def export(self):
         if not self.report: return
         name=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("JSON report","*.json")])

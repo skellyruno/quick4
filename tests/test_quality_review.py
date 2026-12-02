@@ -42,6 +42,13 @@ class ReviewTests(unittest.TestCase):
             report=review(current,old)
             self.assertEqual(report["status"],"review-required")
             self.assertEqual(len(report["warnings"]),3)
+    def test_native_warnings_and_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); png(root/"scene.png")
+            (root/"quick4-report.json").write_text(json.dumps({"source_commit":"a"}))
+            (root/"quality-native.json").write_text(json.dumps({"source_commit":"b","performance_two_instances":{"passed":False,"samples_above_full_scale":3}}))
+            report=review(root)
+            self.assertEqual(len(report["warnings"]),3)
     def test_flat_frame(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); Image.new("RGB",(64,64)).save(root/"blank.png")

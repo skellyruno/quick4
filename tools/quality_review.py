@@ -104,13 +104,21 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     output["warnings"].extend(f"Missing current scene: {name}" for name in sorted(reference))
     for sequence in sorted(folder.glob("*/sequence.json")):
         if sequence.parent.is_symlink(): continue
-        output["sequences"].append({"name":sequence.parent.name,**analyze_sequence(sequence.parent,tolerance)})
+        analysis=analyze_sequence(sequence.parent,tolerance)
+        output["sequences"].append({"name":sequence.parent.name,**analysis})
+        if not analysis["capture_passed"]: output["warnings"].append(f"Incomplete native sequence: {sequence.parent.name}")
+        if analysis["dimension_changes"]: output["warnings"].append(f"Frame size changed: {sequence.parent.name}")
+        if analysis["long_capture_gaps"]: output["warnings"].append(f"Long capture gaps (review only): {sequence.parent.name}")
     if (folder/"quality-native.json").is_file():
         native=read_json(folder/"quality-native.json")
         output["native_checks"]=native
-        for section in ("layout","presets","performance","menu"):
-            row=native.get(section)
-            if isinstance(row,dict) and row.get("passed") is False: output["warnings"].append(f"Native {section} check failed")
+        for section,row in native.items():
+            if not section.startswith(("layout","presets","performance","menu")) or not isinstance(row,dict): continue
+            if row.get("passed") is False: output["warnings"].append(f"Native {section} check failed")
+            if row.get("samples_above_full_scale",0)>0: output["warnings"].append(f"Samples above full scale: {section}")
+        provenance=output.get("capture_provenance",{})
+        if provenance.get("source_commit") and native.get("source_commit") and provenance["source_commit"]!=native["source_commit"]:
+            output["warnings"].append("Native checks and screenshot provenance refer to different source commits")
     else: output["warnings"].append("Native quality checks not supplied by renderer")
     output["status"]="review-required"
     return output
