@@ -18,6 +18,13 @@ def module(bundle):
     if not p.is_file() or p.is_symlink():raise ValueError('Missing native platform module: '+str(p))
     return p
 
+def has_editor_content(image):
+    # The outer frame/title bar is not evidence that the plugin painted its client.
+    w,h=image.size
+    if min(w,h)<32:return False
+    interior=image.crop((w//10,h//10,w-w//10,h-h//10)).convert('RGB').resize((64,64))
+    return len(interior.getcolors(4096) or [])>=8
+
 def worker(args):
     # Linux capture runs inside an isolated Xvfb desktop only. Windows capture is not supported here.
     cmd=[str(args.host),str(args.bundle),str(args.output),str(args.rate),str(args.block),str(args.seconds),str(args.instances),str(args.cycles)]
@@ -29,9 +36,14 @@ def worker(args):
                 try:
                     row=json.loads(marker.read_text());x,y,w,h=(row[k] for k in ('x','y','width','height'))
                     if not all(type(v)is int for v in (x,y,w,h)) or min(w,h)<32 or x<0 or y<0 or x+w>1920 or y+h>1200:raise ValueError('Native window outside isolated desktop')
-                    time.sleep(.2)
-                    if p.poll() is None:ImageGrab.grab(bbox=(x,y,x+w,y+h)).save(args.output/'hosted-editor.png')
-                    break
+                    # Let the foreign native peer paint, not just its parent window.
+                    frame=ImageGrab.grab(bbox=(x,y,x+w,y+h))
+                    if has_editor_content(frame):
+                        frame.save(args.output/'hosted-editor.png');break
+                    # Retain the first blank image as failure evidence, but never accept it.
+                    blank=args.output/'unpainted-editor.png'
+                    if not blank.exists():frame.save(blank)
+                    time.sleep(.10)
                 except (FileNotFoundError,json.JSONDecodeError):time.sleep(.05)
         return p.wait()
     finally:
@@ -89,7 +101,7 @@ def launch(args):
             if not image.is_file():report['findings'].append('Actual native editor capture missing')
             else:
                 rgb=load_image(image)
-                if len(rgb.resize((64,64)).getcolors(4096) or [])<8:report['findings'].append('Native editor capture has insufficient visual variation')
+                if not has_editor_content(rgb):report['findings'].append('Native editor client area has insufficient visual variation')
                 report['capture_sha256']=sha(image)
         report['passed']=not report['findings']
     except (OSError,ValueError,KeyError,TypeError,RuntimeError) as e:report['findings'].append(str(e))

@@ -1,7 +1,8 @@
 import json,tempfile,unittest
 from pathlib import Path
 from types import SimpleNamespace
-from tools.external_host import validate_native
+from tools.external_host import validate_native,has_editor_content
+from PIL import Image,ImageDraw
 from tools.quality_review import review,report_summary
 
 class ExternalHostTests(unittest.TestCase):
@@ -22,3 +23,9 @@ class ExternalHostTests(unittest.TestCase):
             r=review(root);self.assertIn('Independent VST3 host gate failed',r['warnings']);self.assertIn('Program [1886548852]',report_summary(r))
             (root/'reaper-review.json').write_text(json.dumps({'passed':False,'native':{'host_version':'7.86'},'findings':['Dummy audio failed']}))
             self.assertIn('REAPER DISPOSABLE HOST SESSION',report_summary(review(root)))
+    def test_window_frame_is_not_editor_content(self):
+        frame=Image.new('RGB',(800,600),'gray');draw=ImageDraw.Draw(frame)
+        for i in range(32):draw.rectangle((i*25,0,i*25+24,25),fill=(i*7,30,120))
+        self.assertFalse(has_editor_content(frame))
+        for i in range(32):draw.rectangle((100+i*18,100,117+i*18,500),fill=(i*7,30,120))
+        self.assertTrue(has_editor_content(frame))
