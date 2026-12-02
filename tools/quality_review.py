@@ -80,7 +80,8 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
     folder=Path(folder)
     if not 0<=fraction_limit<=1: raise ValueError("Invalid change fraction limit")
     scenes=scene_files(folder)
-    if not scenes and not any((folder/n).is_file() for n in ("stress-review.json","leak-review.json")): raise ValueError("No native PNG scenes or diagnostic reports in selected directory")
+    diagnostic_names=("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json")
+    if not scenes and not any((folder/n).is_file() for n in diagnostic_names): raise ValueError("No native PNG scenes or diagnostic reports in selected directory")
     reference={p.name:p for p in scene_files(baseline)} if baseline else {}
     output={"folder":str(folder.resolve()),"visual_review":"required","scenes":[],"sequences":[],
             "native_checks":None,"warnings":[],"baseline":str(baseline) if baseline else None}
@@ -119,12 +120,15 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
         provenance=output.get("capture_provenance",{})
         if provenance.get("source_commit") and native.get("source_commit") and provenance["source_commit"]!=native["source_commit"]:
             output["warnings"].append("Native checks and screenshot provenance refer to different source commits")
-    elif not any((folder/n).is_file() for n in ("stress-review.json","leak-review.json")): output["warnings"].append("Native quality checks not supplied by renderer")
+    elif not any((folder/n).is_file() for n in diagnostic_names): output["warnings"].append("Native quality checks not supplied by renderer")
     output["stress_review"]=read_json(folder/"stress-review.json") if (folder/"stress-review.json").is_file() else None
     if output["stress_review"] and output["stress_review"].get("passed") is not True:
         output["warnings"].append("Sustained native playback stress gate failed")
     output["leak_review"]=read_json(folder/"leak-review.json") if (folder/"leak-review.json").is_file() else None
     if output["leak_review"] and output["leak_review"].get("passed") is not True:output["warnings"].append("Allocation-level sanitizer audit failed or inconclusive")
+    for name,file in (("compat_review","compatibility.json"),("pointer_review","regression.json"),("build_review","build-review.json")):
+        output[name]=read_json(folder/file) if (folder/file).is_file() else None
+        if output[name] and output[name].get("passed") is not True:output["warnings"].append(name.replace("_review","")+" native gate failed")
     output["process_monitors"]={}
     for name in ("process-monitor.json","save-monitor.json","monitor.json"):
         if (folder/name).is_file(): output["process_monitors"][name]=read_json(folder/name)
@@ -138,7 +142,7 @@ def report_summary(report):
     if not report["warnings"]: lines.append("No structural warnings. Manual visual review remains required.")
     native=report.get("native_checks") or {}
     lines.extend(["","NATIVE CHECKS"])
-    if not native: lines.append("No layout/preset assertions in this diagnostic report." if report.get("stress_review") or report.get("leak_review") else "Native quality checks were not supplied by this renderer.")
+    if not native: lines.append("No layout/preset assertions in this diagnostic report." if any(report.get(k) for k in ("stress_review","leak_review","compat_review","pointer_review","build_review")) else "Native quality checks were not supplied by this renderer.")
     for name,row in native.items():
         if not name.startswith(("menu","presets","performance","layout")) or not isinstance(row,dict): continue
         label=name.replace("_"," ").title()
@@ -184,6 +188,18 @@ def report_summary(report):
         lines.append("Native process: "+str(result.get("status","unverified")))
         if result.get("bytes") is not None:lines.append(f"Reported {result['bytes']} bytes in {result.get('allocations','?')} allocations")
         lines.append(str(leak.get("scope","Sanitizer coverage limited")))
+    compat=report.get("compat_review")
+    if compat:
+        rows=compat.get("fixtures",[])
+        lines.extend(["","HISTORICAL STATE COMPATIBILITY",f"{sum(x.get('passed') is True for x in rows)}/{len(rows)} fixtures passed"])
+        for row in rows:
+            lines.append(f"Factory {row.get('factory','?')}  |  {'PASS' if row.get('passed') else 'FINDING'}  |  {row.get('old_parameter_count','—')} old IDs / {row.get('new_parameter_count','—')} restored  |  max error {row.get('max_error','—')}")
+            for key in ("missing_ids","mismatched_ids","metadata_mismatches"):
+                if row.get(key):lines.append(f"  {key}: {', '.join(map(str,row[key][:12]))}")
+    pointer=report.get("pointer_review")
+    if pointer:lines.extend(["","NATIVE INPUT","PASS" if pointer.get("passed") else "FINDING","Source: "+str(pointer.get("source_commit","unverified"))])
+    build=report.get("build_review")
+    if build:lines.extend(["","CACHED NATIVE BUILD","PASS" if build.get("passed") else "FINDING",str(build.get("error","Native build and audit completed")),str(build.get("compiler_flags",{}))])
     lines.extend(["","ANIMATION SEQUENCES"])
     for s in report["sequences"]:
         lines.append(f"{s['name']}  |  {s['frames']} frames  |  {s['unchanged_transitions']} unchanged transitions"
@@ -191,7 +207,7 @@ def report_summary(report):
     if not report["sequences"]: lines.append("No sequence manifest.")
     for name,m in report.get("process_monitors",{}).items():
         lines.append(f"{name}  |  {m['elapsed_s']:.2f} s  |  peak sampled RSS {m['peak_sampled_rss_sum_bytes']/1048576:.1f} MiB  |  observed CPU {m['observed_cpu_s']:.2f} s")
-    diagnostic=stress or leak or {}
+    diagnostic=stress or leak or pointer or build or (compat.get("new",{}) if compat else {})
     provenance=native or diagnostic or report.get("capture_provenance",{})
     lines.extend(["","PROVENANCE & LIMITATIONS",str(provenance.get("build_note","Compiler settings not supplied in this report.")),
                   "Source marker: "+str(provenance.get("source_commit","unverified")),

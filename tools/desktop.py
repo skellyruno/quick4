@@ -13,7 +13,8 @@ from PIL import ImageTk
 from tools.quality_review import review, load_image, report_summary
 from tools.quick4_projects import PROJECTS
 from tools.project_audit import PROFILES
-from tools.workspace import read_profile, doctor
+from tools.workspace import read_profile, doctor, pin_audit, save_profile
+from tools.project_audit import sha
 
 ROOT=Path(__file__).resolve().parents[1]
 BG="#14171b"; PANEL="#20252b"; INK="#e9edf0"; DIM="#9ba7b2"; ACCENT="#b9cdb9"
@@ -89,11 +90,14 @@ class Desktop(tk.Tk):
         ttk.Button(bottom,text="Review selected evidence",command=self.workspace_evidence).pack(side="right")
         self.workspace_log=tk.Text(f,height=4,bg="#101215",fg=INK,wrap="word",font=("TkFixedFont",10),padx=8,pady=6,relief="flat",state="disabled")
         self.workspace_log.pack(fill="x")
-        self.workspace_root=None
+        self.workspace_root=None;self.workspace_watch=None;self.workspace_watch_mtime=None;self.workspace_loaded_hash=None
     def workspace_show(self,rows):
+        selected=self.workspace_rows.selection()
         self.workspace_rows.delete(*self.workspace_rows.get_children());self.workspace_entries={row["id"]:row for row in rows}
         for row in rows:
             self.workspace_rows.insert("","end",iid=row["id"],text=row["id"],values=(row["kind"],row["status"].upper(),row.get("reason",row.get("revision","") or "")),tags=(row["status"],))
+        for name in selected:
+            if name in self.workspace_entries:self.workspace_rows.selection_add(name)
         self.workspace_summary.set(f"{len(rows)} jobs  •  {sum(r['status']=='passed' for r in rows)} passed  •  {sum(r['status'] in ('failed','blocked','timeout') for r in rows)} findings")
     def load_workspace(self):
         if self.busy:return
@@ -102,7 +106,7 @@ class Desktop(tk.Tk):
             read_profile(profile)
             self.busy=True;self.status.set("Checking pinned binaries and source trees…")
             def job():
-                try:self.events.put(("workspace-ready",doctor(profile)))
+                try:self.events.put(("workspace-ready",(doctor(profile),sha(profile))))
                 except Exception as exc:self.events.put(("error",str(exc)))
             threading.Thread(target=job,daemon=True).start()
         except (OSError,ValueError,KeyError,TypeError) as exc:messagebox.showerror("Workspace profile",str(exc))
@@ -114,7 +118,7 @@ class Desktop(tk.Tk):
         try:
             data=json.loads((path/"workspace-result.json").read_text(encoding="utf-8"))
             self.workspace_show(data["jobs"]);self.workspace_root=path
-            self.workspace_profile.set(data["profile"])
+            self.workspace_profile.set(data["profile"]);self.workspace_loaded_hash=data.get("profile_sha256")
             self.status.set("Workspace evidence loaded • inspect stage results")
         except (OSError,ValueError,KeyError,TypeError) as exc:self.status.set("Cannot load run: "+str(exc))
     def run_workspace(self,selected=False):
@@ -122,6 +126,7 @@ class Desktop(tk.Tk):
         try:
             profile=Path(self.workspace_profile.get()).expanduser().resolve()
             data=read_profile(profile);out=self.workspace_output.get().strip()
+            if self.workspace_loaded_hash and sha(profile)!=self.workspace_loaded_hash:raise ValueError("Profile changed since this run; load it explicitly before retrying")
             if not out or Path(out).expanduser().exists():raise ValueError("Select a new workspace run folder")
             ids=list(self.workspace_rows.selection()) if selected else []
             if selected and not ids:raise ValueError("Select one or more workspace jobs")
@@ -129,6 +134,7 @@ class Desktop(tk.Tk):
             output=str(Path(out).expanduser().resolve())
             cmd=([sys.executable,"--quick4-tool","workspace"] if getattr(sys,"frozen",False) else [sys.executable,"-m","tools.workspace"])+["run","--profile",str(profile),"--output",output]
             for i in ids:cmd+=["--only",i]
+            self.workspace_watch=Path(output)/"workspace-result.json";self.workspace_watch_mtime=None
             self.begin_job(cmd,output,self.workspace_log,"Running workspace suite…",event="workspace")
         except (OSError,ValueError,KeyError,TypeError) as exc:messagebox.showerror("Workspace setup",str(exc))
     def workspace_evidence(self):
@@ -139,7 +145,7 @@ class Desktop(tk.Tk):
         evidence=self.workspace_entries.get(name,{}).get("evidence",name)
         folder=(self.workspace_root/evidence).resolve()
         if not folder.is_relative_to(self.workspace_root.resolve()):return
-        if folder.is_dir():
+        if folder.is_dir() and (any(folder.glob("*.png")) or any((folder/n).is_file() for n in ("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json"))):
             self.folder.set(str(folder));self.baseline.set("");self.tabs.select(self.review_tab);self.refresh()
         else:
             log=self.workspace_root/(name+".log")
@@ -213,9 +219,34 @@ class Desktop(tk.Tk):
         options=ttk.Frame(f); options.pack(fill="x",pady=4)
         ttk.Checkbutton(options,text="Skelliere preset-save regression",variable=self.audit_save).pack(side="left")
         ttk.Checkbutton(options,text="Skell Preset extended audit",variable=self.audit_extended).pack(side="left",padx=(14,0))
-        self.audit_button=ttk.Button(f,text="Run monitored audit",command=self.run_audit); self.audit_button.pack(anchor="e",side="bottom")
+        footer=ttk.Frame(f);footer.pack(fill="x",side="bottom")
+        ttk.Button(footer,text="Save workspace profile",command=self.save_audit_profile).pack(side="left")
+        self.audit_button=ttk.Button(footer,text="Run monitored audit",command=self.run_audit); self.audit_button.pack(side="right")
         self.audit_log=tk.Text(f,height=5,bg="#101215",fg=INK,wrap="word",font=("TkFixedFont",10),padx=8,pady=6,relief="flat",state="disabled")
         self.audit_log.pack(fill="both",expand=True,pady=(8,0))
+    def save_audit_profile(self):
+        if self.busy:return
+        try:
+            v={k:x.get().strip() for k,x in self.audit_vars.items()};m=self.audit_plugin.get()
+            if not v["renderer"] or not v["commit_file"]:raise ValueError("Choose the native renderer and its revision marker first")
+            base=None
+            current=Path(self.workspace_profile.get()).expanduser()
+            if self.workspace_profile.get() and current.is_file():
+                if messagebox.askyesno("Workspace profile","Add this audit to a new copy of the loaded profile?"):base=current
+            name=m+"-ui"
+            if base:
+                ids={j["id"] for j in read_profile(base)["jobs"]}
+                n=2
+                while name in ids:name=f"{m}-ui-{n}";n+=1
+            target=filedialog.asksaveasfilename(title="Save new pinned workspace profile",defaultextension=".json",filetypes=[("Quick4 profile","*.json")],initialdir=str(base.parent) if base else None)
+            if not target:return
+            job=pin_audit(m,Path(v["renderer"]),Path(v["commit_file"]),self.audit_origin.get(),
+                extended=self.audit_extended.get() and m=="skell-preset-vst",save_test=self.audit_save.get() and PROFILES[m]["save_check"],
+                baseline=Path(v["baseline"]) if v["baseline"] else None,expected=v["renderer_sha256"] or None,job_id=name)
+            path=save_profile(job,Path(target),base)
+            self.audit_vars["renderer_sha256"].set(job["binary"]["sha256"])
+            self.workspace_profile.set(str(path));self.tabs.select(self.workspace_tab);self.load_workspace()
+        except (OSError,ValueError,KeyError,TypeError) as exc:messagebox.showerror("Save workspace profile",str(exc))
     def audit_command(self):
         v={k:x.get().strip() for k,x in self.audit_vars.items()}
         if not all(v[k] for k in ("renderer","commit_file","renderer_sha256","output")): raise ValueError("Provide the native binary, commit marker, expected SHA-256 and a new output folder")
@@ -371,16 +402,22 @@ class Desktop(tk.Tk):
             elif kind=="error":
                 self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.workspace_run_button.state(["!disabled"]); self.workspace_retry_button.state(["!disabled"]); self.status.set("Failed: "+value)
             elif kind=="workspace-ready":
-                self.busy=False;self.workspace_root=None;self.workspace_show(value);self.status.set("Profile checked • choose a fresh output folder")
+                self.busy=False;self.workspace_root=None;self.workspace_show(value[0]);self.workspace_loaded_hash=value[1];self.status.set("Profile checked • choose a fresh output folder")
             elif kind=="workspace":
                 self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.workspace_run_button.state(["!disabled"]); self.workspace_retry_button.state(["!disabled"])
-                code,folder=value;self.load_workspace_run(Path(folder));self.tabs.select(self.workspace_tab)
+                self.workspace_watch=None;code,folder=value;self.load_workspace_run(Path(folder));self.tabs.select(self.workspace_tab)
                 if code:self.status.set("Workspace completed with findings • review failed stages")
             elif kind=="capture":
                 self.busy=False; self.run_button.state(["!disabled"]); self.audit_button.state(["!disabled"]); self.workspace_run_button.state(["!disabled"]); self.workspace_retry_button.state(["!disabled"])
                 code,folder=value
                 if code==0: self.folder.set(folder); self.tabs.select(self.review_tab); self.refresh()
                 else: self.status.set(f"Capture failed • exit {code}; see build log")
+        if self.workspace_watch and self.workspace_watch.is_file():
+            try:
+                stamp=self.workspace_watch.stat().st_mtime_ns
+                if stamp!=self.workspace_watch_mtime:
+                    state=json.loads(self.workspace_watch.read_text(encoding="utf-8"));self.workspace_show(state["jobs"]);self.workspace_watch_mtime=stamp
+            except (OSError,ValueError,KeyError):pass
         self._poll_id=self.after(100,self.poll)
     def destroy(self):
         for token in (getattr(self,"_poll_id",None),getattr(self,"_initial_id",None)):

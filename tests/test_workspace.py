@@ -1,7 +1,7 @@
 import json,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
-from tools.workspace import read_profile,doctor,run_suite,diagnose
+from tools.workspace import read_profile,doctor,run_suite,diagnose,pin_audit,save_profile
 from tools.project_audit import sha
 
 class WorkspaceTests(unittest.TestCase):
@@ -43,3 +43,16 @@ class WorkspaceTests(unittest.TestCase):
         status,reason=diagnose("stress",{"passed":False,"native":{"deadline_misses":7}},{"exit_code":1,"timed_out":False})
         self.assertEqual(status,"failed");self.assertIn("7 callback",reason)
         self.assertEqual(diagnose("audit",None,{"exit_code":0,"timed_out":False})[0],"failed")
+    def test_pin_audit_creates_immutable_profile(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);self.make(root)
+            j=pin_audit("skelliere-rack",root/"native",root/"commit","local-build")
+            path=save_profile(j,root/"saved.json")
+            self.assertEqual(read_profile(path)["jobs"][0]["binary"]["sha256"],sha(root/"native"))
+            with self.assertRaises(FileExistsError):save_profile(j,path)
+            with self.assertRaises(ValueError):pin_audit("skelliere-rack",root/"native",root/"commit","local-build",expected="0"*64)
+    def test_compatibility_report_without_screenshot(self):
+        from tools.quality_review import review,report_summary
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"compatibility.json").write_text(json.dumps({"passed":True,"fixtures":[{"factory":3,"passed":True,"old_parameter_count":3932,"new_parameter_count":3932,"max_error":0}]}))
+            self.assertIn("1/1 fixtures passed",report_summary(review(root)))

@@ -20,13 +20,16 @@ def load(path):
     if path.stat().st_size>2*1024*1024:raise ValueError("Workspace configuration is too large")
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
+def valid_id(value):
+    return isinstance(value,str) and ID.fullmatch(value) and value.upper() not in {"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))}
+
 def read_profile(path):
     data=load(path)
     if not isinstance(data,dict) or data.get("schema")!=1 or not isinstance(data.get("jobs"),list) or not 1<=len(data["jobs"])<=64:
         raise ValueError("Expected workspace schema 1 with 1–64 jobs")
     ids=set()
     for job in data["jobs"]:
-        if not isinstance(job,dict) or not ID.fullmatch(job.get("id","")) or job["id"] in ids or job.get("kind") not in KINDS:
+        if not isinstance(job,dict) or not valid_id(job.get("id")) or job["id"] in ids or job.get("kind") not in KINDS:
             raise ValueError("Invalid or duplicate workspace job")
         ids.add(job["id"])
     return data
@@ -188,13 +191,49 @@ def run_suite(profile,output,only=()):
     atomic_json(manifest,summary)
     return summary
 
+def pin_audit(plugin,binary,marker,origin,*,extended=False,save_test=False,baseline=None,expected=None,job_id=None):
+    binary,marker=binary.resolve(),marker.resolve()
+    if plugin not in PROFILES or origin not in ("local-build","artifact-replay"):raise ValueError("Unknown native audit profile")
+    revision=marker.read_text(encoding="utf-8-sig").strip()
+    if not REV.fullmatch(revision):raise ValueError("Invalid source revision marker")
+    actual=sha(binary)
+    if expected and actual!=expected.lower():raise ValueError("Provided renderer hash differs from local binary")
+    job={"id":job_id or plugin+"-ui","kind":"audit","plugin":plugin,"origin":origin,
+         "binary":{"path":str(binary),"marker":str(marker),"sha256":actual,"revision":revision},
+         "extended":extended,"save_test":save_test}
+    if not valid_id(job["id"]):raise ValueError("Invalid job ID")
+    if baseline:job["baseline"]=str(baseline.resolve())
+    prepare(binary.parent,job,binary.parent/".quick4-preview")
+    return job
+
+def save_profile(job,output,base=None):
+    output=output.resolve()
+    jobs=[]
+    if base:
+        base=base.resolve()
+        existing=read_profile(base)
+        if base.parent!=output.parent:raise ValueError("Save an extended profile beside its original profile")
+        jobs=existing["jobs"]
+    if job["id"] in {j["id"] for j in jobs}:raise ValueError("Job ID already exists; choose a new name")
+    if len(jobs)>=64:raise ValueError("Workspace already has 64 jobs")
+    with output.open("x",encoding="utf-8") as file:json.dump({"schema":1,"jobs":[*jobs,job]},file,indent=2)
+    return output
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest="action",required=True)
     for name in ("doctor","run"):
         a=sub.add_parser(name);a.add_argument("--profile",type=Path,required=True);a.add_argument("--only",action="append",default=[])
         if name=="run":a.add_argument("--output",type=Path,required=True)
+    pin=sub.add_parser("pin-audit",help="Create a local audit profile using the actual executable checksum")
+    pin.add_argument("--plugin",choices=sorted(PROFILES),required=True);pin.add_argument("--renderer",type=Path,required=True)
+    pin.add_argument("--commit-file",type=Path,required=True);pin.add_argument("--origin",choices=["local-build","artifact-replay"],required=True)
+    pin.add_argument("--output",type=Path,required=True);pin.add_argument("--append-from",type=Path);pin.add_argument("--id")
+    pin.add_argument("--expected-sha256");pin.add_argument("--extended",action="store_true");pin.add_argument("--save-test",action="store_true");pin.add_argument("--baseline",type=Path)
     a=p.parse_args(argv)
     try:
+        if a.action=="pin-audit":
+            job=pin_audit(a.plugin,a.renderer,a.commit_file,a.origin,extended=a.extended,save_test=a.save_test,baseline=a.baseline,expected=a.expected_sha256,job_id=a.id)
+            print(save_profile(job,a.output,a.append_from));return 0
         if a.action=="doctor":
             result=doctor(a.profile.resolve(),a.only);print(json.dumps(result,indent=2));return 0 if all(r["status"]=="ready" for r in result) else 1
         return 0 if run_suite(a.profile,a.output,a.only)["passed"] else 1
