@@ -4,6 +4,8 @@ from tools.audio_ab import metrics,compare
 from tools.discovery import discover
 from tools.release_gate import evaluate,handoff
 from tools.project_audit import sha
+from tools.vst3_intake import pe_x64,safe_entries,inspect
+from tools.diagnosis import stress_findings
 
 class EcosystemMilestoneTests(unittest.TestCase):
     def test_audio_metrics(self):
@@ -36,3 +38,27 @@ class EcosystemMilestoneTests(unittest.TestCase):
             policy["evidence"]["native_ui"]={"path":"r.json","sha256":sha(record)}
             self.assertEqual(evaluate(policy,root)["gates"][0]["status"],"blocked")
             self.assertIn("failed",handoff({"jobs":[{"id":"stress","status":"failed","reason":"overruns"}]}))
+    def test_pe_and_vst3_intake(self):
+        import zipfile,struct,hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"build.zip";data=bytearray(256);data[:2]=b"MZ";struct.pack_into("<I",data,60,64);data[64:68]=b"PE\0\0";struct.pack_into("<HH",data,68,0x8664,1);struct.pack_into("<HHH",data,84,112,0x2000,0x20b)
+            self.assertEqual(pe_x64(data)["machine"],"x86_64")
+            with zipfile.ZipFile(p,"w") as z:
+                z.writestr("Test.vst3/Contents/x86_64-win/Test.vst3",data)
+                z.writestr("Test-BUILD-INFO.txt",f"Product: Test\nVersion: 1.0\nPR Source Commit: {'a'*40}\nBundle: Test.vst3\nBinary SHA256: {hashlib.sha256(data).hexdigest()}\n")
+                z.writestr("Test.vst3/Contents/Resources/moduleinfo.json",json.dumps({"Name":"Test","Version":"1.0","Classes":[{"CID":"1"*32,"Category":"Audio Module Class"}]}))
+            self.assertTrue(inspect(p,"a"*40)["passed"])
+            with self.assertRaises(ValueError):inspect(p,"b"*40)
+            with zipfile.ZipFile(p,"a") as z:z.writestr("../escape","bad")
+            with zipfile.ZipFile(p) as z:
+                with self.assertRaises(ValueError):safe_entries(z)
+    def test_diagnosis_not_causation(self):
+        notes=stress_findings({"native":{"deadline_misses":4,"blocks":500,"thread_cpu_available":True,"cpu_budget_misses":3,"wall_only_budget_misses":1,"editor_mode":"none"},"memory":{"status":"insufficient-samples"}})
+        self.assertTrue(any("sole explanation" in n for n in notes))
+        self.assertTrue(any("no memory-growth conclusion" in n for n in notes))
+    def test_suffixed_juce_tag_not_base_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);(p/"CMakeLists.txt").write_text("juce_add_plugin(test)\nFetchContent_Declare(JUCE GIT_TAG 8.0.17-security)\nadd_executable(TestUIRenderer test.cpp)")
+            row=discover([p],[],[])["projects"][0]
+            self.assertIsNone(row["juce_pin"]);self.assertEqual(row["juce_tags"],["8.0.17-security"])
+            self.assertEqual(row["renderer_candidates"],["TestUIRenderer"])

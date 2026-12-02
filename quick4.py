@@ -2,7 +2,7 @@
 import sys
 def main():
     if len(sys.argv)>1 and sys.argv[1]=="--self-test":
-        from tools import desktop, native_capture, project_audit, process_monitor, quality_review, stress_session, repair_gate, leak_audit, repair_run, windows_pointer, host_session, workspace, cached_build, audio_ab, discovery, release_gate
+        from tools import desktop, native_capture, project_audit, process_monitor, quality_review, stress_session, repair_gate, leak_audit, repair_run, windows_pointer, host_session, workspace, cached_build, audio_ab, discovery, release_gate, vst3_intake, diagnosis
         print("Quick4 modules imported");return 0
     if len(sys.argv)>2 and sys.argv[1]=="--quick4-tool":
         name=sys.argv[2]; args=sys.argv[3:]
@@ -34,6 +34,10 @@ def main():
             from tools.discovery import main as run
         elif name=="release_gate":
             from tools.release_gate import main as run
+        elif name=="vst3_intake":
+            from tools.vst3_intake import main as run
+        elif name=="diagnosis":
+            from tools.diagnosis import main as run
         else:raise SystemExit("Unsupported packaged tool")
         return run(args)
     from tools.desktop import Desktop

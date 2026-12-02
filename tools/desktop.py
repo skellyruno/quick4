@@ -145,7 +145,7 @@ class Desktop(tk.Tk):
         evidence=self.workspace_entries.get(name,{}).get("evidence",name)
         folder=(self.workspace_root/evidence).resolve()
         if not folder.is_relative_to(self.workspace_root.resolve()):return
-        if folder.is_dir() and (any(folder.glob("*.png")) or any((folder/n).is_file() for n in ("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json"))):
+        if folder.is_dir() and (any(folder.glob("*.png")) or any((folder/n).is_file() for n in ("stress-review.json","leak-review.json","compatibility.json","regression.json","build-review.json","audio-ab.json"))):
             self.folder.set(str(folder));self.baseline.set("");self.tabs.select(self.review_tab);self.refresh()
         else:
             log=self.workspace_root/(name+".log")

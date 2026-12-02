@@ -28,18 +28,23 @@ def discover(roots,caches,juce_roots):
             content=(p/"CMakeLists.txt").read_text(encoding="utf-8",errors="replace")
             if not re.search(r"\bjuce_add_plugin\s*\(",content,re.I):continue
             targets=[key for key,entry in PROJECTS.items() if re.search(r"\b"+re.escape(entry["target"])+r"\b",content) and re.search(r"\b"+re.escape(entry["option"])+r"\b",content)]
+            # Literal tags with suffixes are not interchangeable with semantic versions.
+            declarations=re.findall(r"\bFetchContent_Declare\s*\(\s*JUCE\b([^)]*)\)",content,re.I|re.S)
+            tags={t for declaration in declarations for t in re.findall(r"\bGIT_TAG\s+[\"\']?([^\s\"\')]+)",declaration)}
             pin=project_pin(p)
-            if not pin:
+            if len(tags)==1 and not re.fullmatch(r"(?:refs/tags/|v)?\d+\.\d+\.\d+",next(iter(tags))):pin=None
+            if not pin and not tags:
                 pins=set(re.findall(r"\b(?:JUCE_VERSION|SKELL_JUCE_VERSION|JUCE_TAG)\s+[\"']?(?:v)?(\d+\.\d+\.\d+)\b",content,re.I))
                 if len(pins)==1:pin=next(iter(pins))
             associated=[v for v in cache_rows if v.get("source")==str(p)]
             candidates=[j for j in juces if pin and j.get("version")==pin]
+            renderer_candidates=sorted(set(re.findall(r"\b(?:add_executable|juce_add_console_app)\s*\(\s*([A-Za-z0-9_]*(?:UIRenderer|UiRenderer|Quick4|TourScreenshots|UISmoke|UiSmoke)[A-Za-z0-9_]*)",content)))
             reasons=[]
             if len(targets)!=1:reasons.append("No unique registered native renderer; adapter required")
             if not pin:reasons.append("JUCE pin not statically resolved; inspect CMake and dependency documentation")
             elif not candidates:reasons.append("Matching local JUCE tree not supplied")
             if not any(c.get("offline") for c in associated):reasons.append("No supplied offline CMake cache for this source")
-            sources[str(p)]={"source":str(p),"registered_profiles":targets,"juce_pin":pin,"matching_juce":candidates,"caches":associated,"status":"needs-review" if reasons else "discovered","findings":reasons}
+            sources[str(p)]={"source":str(p),"registered_profiles":targets,"renderer_candidates":renderer_candidates,"juce_tags":sorted(tags),"juce_pin":pin,"matching_juce":candidates,"caches":associated,"status":"needs-review" if reasons else "discovered","findings":reasons}
     return {"projects":list(sources.values()),"registered_profiles":sorted(PROJECTS),"juce_candidates":juces,"caches":cache_rows,"scope":"Static local discovery, not source checksum attestation, build success or native validation."}
 
 def main(argv=None):

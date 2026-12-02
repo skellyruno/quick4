@@ -60,6 +60,8 @@ def compare(a,b,limit_db=-60.,level_db=.1):
     if ma["latency_samples"]!=mb["latency_samples"]:findings.append("Reported latency changed; no alignment applied")
     if m["relative_error_db"]>limit_db:findings.append("Waveform difference exceeds explicit threshold")
     if abs(m["rms_delta_db"])>level_db:findings.append("RMS level difference exceeds explicit threshold")
+    for index,channel in enumerate(m["channels"]):
+        if channel["relative_error_db"]>limit_db or abs(channel["rms_delta_db"])>level_db:findings.append(f"Channel {index+1} exceeds waveform or RMS threshold")
     if m["clipped_samples_b"]>m["clipped_samples_a"]:findings.append("Candidate has additional samples above full scale")
     if m["rms_a_dbfs"]<-100 or m["rms_b_dbfs"]<-100:findings.append("Silent or near-silent render; not a meaningful A/B")
     return {"passed":not findings,"findings":findings,"metrics":m,"baseline":ma,"candidate":mb,"input_sha256":sha(a/"input.f32"),
