@@ -28,6 +28,7 @@ def has_editor_content(image):
 def worker(args):
     # Linux capture runs inside an isolated Xvfb desktop only. Windows capture is not supported here.
     cmd=[str(args.host),str(args.bundle),str(args.output),str(args.rate),str(args.block),str(args.seconds),str(args.instances),str(args.cycles)]
+    if args.fixture:cmd.append(str(args.fixture.resolve()))
     p=subprocess.Popen(cmd)
     try:
         marker=args.output/'editor-visible.json';deadline=time.monotonic()+min(20,args.seconds+8)
@@ -67,6 +68,9 @@ def validate_native(n,args):
     if not isinstance(n.get('rms'),(int,float)) or not n['rms']>0:findings.append('No finite audible output')
     if type(n.get('state_parameters_expected')) is not int or n.get('state_parameters_expected',0)<=0 or n.get('state_parameters_checked')!=n['state_parameters_expected'] or n.get('state_parameter_failures')!=0:findings.append('Automatable parameter state snapshot differs')
     if not isinstance(n.get('lifecycle'),list) or len(n['lifecycle'])!=args.cycles or any(not isinstance(r,dict) or r.get('closed_during_playback') is not True for r in n['lifecycle']):findings.append('Some editor cycles were not completed during playback')
+    if getattr(args,'fixture',None):
+        count=len(json.loads(args.fixture.read_text()))
+        if n.get('fixture_parameters')!=count or n.get('fixture_writes')!=count*args.instances:findings.append('Active fixture was not fully applied')
     if n.get('passed') is not True:findings.append('Native host did not pass')
     if n.get('physical_audio_device') is not False or n.get('fl_studio_verified') is not False:findings.append('Incorrect host scope')
     return findings
@@ -79,15 +83,22 @@ def launch(args):
     if not 44100<=args.rate<=192000 or not 32<=args.block<=2048 or not 3<=args.seconds<=1800 or not 1<=args.instances<=4 or not 1<=args.cycles<=100:raise ValueError('Invalid test workload')
     if os.name=='nt' and not args.disposable_desktop:raise ValueError('Windows requires explicit --disposable-desktop consent; do not use a production DAW session')
     if os.name=='nt' and args.capture:raise ValueError('Windows desktop capture is not supported by this adapter')
+    if args.fixture:
+        if not args.fixture_sha256 or not re.fullmatch('[a-f0-9]{64}',args.fixture_sha256) or sha(args.fixture)!=args.fixture_sha256:raise ValueError('Fixture checksum mismatch')
+    elif args.fixture_sha256:raise ValueError('Fixture hash provided without fixture')
     before=tree_sha(bundle);out.mkdir(parents=True,exist_ok=False)
     report={**prov,'host_sha256':args.host_sha256,'bundle_tree_sha256':before,'build_note':args.build_note,'host_type':'independent-vst3-host','physical_audio_device':False,'fl_studio_verified':False,'daw_verified':False,'passed':False,'findings':[]}
     try:
         with tempfile.TemporaryDirectory(prefix='quick4-host-') as home:
             cmd=([sys.executable,'--quick4-tool','external_host'] if getattr(sys,'frozen',False) else [sys.executable,'-m','tools.external_host'])+['worker','--host',str(host),'--bundle',str(bundle),'--output',str(out)]
             for k in ('rate','block','seconds','instances','cycles'):cmd+=['--'+k,str(getattr(args,k))]
+            if args.fixture:cmd+=['--fixture',str(args.fixture.resolve())]
             if args.capture:cmd.append('--capture')
             run=run_monitored([*prefix(window_manager=True),*cmd],out/'host.log',out/'monitor.json',timeout=args.seconds+90,env=isolated_env(Path(home)),cwd=Path(__file__).resolve().parents[1]);report['execution']={k:run[k] for k in ('exit_code','timed_out','elapsed_s','peak_sampled_rss_sum_bytes')}
         if sha(binary)!=prov['binary_sha256'] or tree_sha(bundle)!=before or sha(host)!=args.host_sha256:report['findings'].append('Plugin or host changed during run')
+        if args.fixture:
+            report['fixture_sha256']=args.fixture_sha256
+            if sha(args.fixture)!=args.fixture_sha256:report['findings'].append('Fixture changed during run')
         if run['timed_out']:report['findings'].append('Native host timed out')
         elif run['exit_code']:report['findings'].append('Native host returned failure (exit '+str(run['exit_code'])+')')
         path=out/'host-native.json'
@@ -115,7 +126,8 @@ def main(argv=None):
         a=s.add_parser(mode)
         for k in ('host','bundle','output'):a.add_argument('--'+k,type=Path,required=True)
         for k,v in (('rate',48000),('block',512),('seconds',12),('instances',2),('cycles',10)):a.add_argument('--'+k,type=int,default=v)
-        a.add_argument('--capture',action='store_true')
+        a.add_argument('--capture',action='store_true');a.add_argument('--fixture',type=Path)
+        if mode=='run':a.add_argument('--fixture-sha256')
         if mode=='run':
             a.add_argument('--commit-file',type=Path,required=True);a.add_argument('--module-sha256',required=True);a.add_argument('--host-sha256',required=True);a.add_argument('--build-note',required=True);a.add_argument('--disposable-desktop',action='store_true')
     a=p.parse_args(argv)

@@ -16,6 +16,15 @@ class ExternalHostTests(unittest.TestCase):
         n['deadline_misses']=0;n['state_parameter_failures']=1;self.assertIn('Automatable parameter state snapshot differs',validate_native(n,a))
         n['state_parameter_failures']=0;n['lifecycle'][0]['closed_during_playback']=False
         self.assertIn('Some editor cycles were not completed during playback',validate_native(n,a))
+    def test_active_fixture_requires_all_instances(self):
+        a,n=self.fixture()
+        with tempfile.TemporaryDirectory() as t:
+            a.fixture=Path(t)/'fixture.json';a.fixture.write_text('[{"index":0,"name":"Mix","value":0.5}]')
+            self.assertIn('Active fixture was not fully applied',validate_native(n,a))
+            n['fixture_parameters']=1;n['fixture_writes']=2
+            self.assertFalse(validate_native(n,a))
+            n['fixture_writes']=1
+            self.assertIn('Active fixture was not fully applied',validate_native(n,a))
     def test_report_only_and_program_mismatch(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t);_,n=self.fixture();n['state_mismatches']=[{'name':'Program','id':'1886548852','saved':.9821428,'restored':1.0}]
