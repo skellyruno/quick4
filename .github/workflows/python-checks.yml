@@ -1,0 +1,17 @@
+name: Quick4 Python checks
+on:
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: quick4-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -v
+      - run: python tools/quick4_projects.py --list
