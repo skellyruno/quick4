@@ -4,6 +4,7 @@
 #include <quick4/Quality.h>
 #include <cstdio>
 #include <memory>
+#include "Stress.h"
 using namespace juce;
 static void walk(Component& c,const std::function<void(Component&)>& f){f(c);for(int i=0;i<c.getNumChildComponents();++i)walk(*c.getChildComponent(i),f);}
 static var bounds(Component& c){return quick4::rect(c.getScreenBounds());}
@@ -21,6 +22,7 @@ struct Poll final : Timer {std::function<void()> f;void timerCallback()override{
 int main(int argc,char** argv){
     if(argc<3)return 2; ScopedJuceInitialiser_GUI gui; const String mode(argv[1]); const File out(String::fromUTF8(argv[2]));
     if(!out.isDirectory())return 2;
+    if(mode=="stress")return argc==7?stressRun(out,String(argv[3]).getIntValue(),String(argv[4]).getIntValue(),String(argv[5]).getIntValue(),String(argv[6]).getIntValue()):2;
     auto p=std::make_unique<SkellierProcessor>(); p->prepareToPlay(48000.,512);
     if(mode=="export" || mode=="restore") {
         if(argc!=4)return 2;
