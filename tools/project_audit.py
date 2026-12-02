@@ -18,6 +18,20 @@ PROFILES={
         "aux_required":[],"save_check":False},
 }
 
+def audit_profile(plugin, extended=False):
+    profile=dict(PROFILES[plugin])
+    profile["args"]=[]
+    if extended:
+        if plugin!="skell-preset-vst": raise ValueError("Extended audit currently supported for Skell Preset only")
+        profile["args"]=["--aux-rack-audit","--extras"]
+        profile["aux_required"]=[
+            *(f"aux-racks-{w}.png" for w in (818,1168,1460)),
+            *(f"aux-racks-right-{w}.png" for w in (818,1168,1460)),
+            "obsidian-rack-context-menu-100.png","obsidian-history-undo-70.png","obsidian-history-redo-70.png",
+            "library-list-100.png","library-grid-view-100.png","manage-library-100.png","my-presets-100.png",
+            "match-style-70.png","match-done-100.png","match-refine-70.png"]
+    return profile
+
 def sha(path):
     h=hashlib.sha256()
     with path.open("rb") as f:
@@ -79,7 +93,7 @@ fi
     raise ValueError("Unsupported local renderer platform")
 
 def audit(args):
-    profile=PROFILES[args.plugin]; binary=args.renderer.expanduser().resolve()
+    profile=audit_profile(args.plugin,args.extended); binary=args.renderer.expanduser().resolve()
     output=args.output.expanduser().resolve()
     revision=args.commit_file.read_text(encoding="utf-8-sig").strip()
     if not re.fullmatch("[a-f0-9]{40}",revision): raise ValueError("Invalid revision marker")
@@ -89,7 +103,7 @@ def audit(args):
     # A caller-supplied marker/hash is evidence, not attestation of a build from source.
     output.mkdir(parents=True,exist_ok=False)
     result={"plugin":args.plugin,"source_commit":revision,"renderer_sha256":actual,
-            "origin":args.origin,"source_attestation":"caller-supplied revision marker and verified binary hash",
+            "origin":args.origin,"renderer_args":profile["args"],"source_attestation":"caller-supplied revision marker and verified binary hash",
             "visual_review":"required","host_validation":"not performed","passed":False}
     try:
         with tempfile.TemporaryDirectory(prefix="quick4-isolated-profile-") as temp:
@@ -97,7 +111,7 @@ def audit(args):
             for k,sub in {"HOME":"","XDG_CONFIG_HOME":"config","XDG_DATA_HOME":"data","XDG_CACHE_HOME":"cache","APPDATA":"appdata","LOCALAPPDATA":"localappdata","USERPROFILE":""}.items():
                 value=home/sub; value.mkdir(exist_ok=True); env[k]=str(value)
             result["profile_isolation"]="temporary environment directories; not a security sandbox"
-            execution=run_monitored([*prefix(),binary,"--output",output],output/"renderer.log",output/"process-monitor.json",
+            execution=run_monitored([*prefix(),binary,"--output",output,*profile["args"]],output/"renderer.log",output/"process-monitor.json",
                                     timeout=args.timeout,env=env,cwd=home)
             result["renderer_exit_code"]=execution["exit_code"]
             if execution["exit_code"] or execution["timed_out"]: raise RuntimeError("Native renderer failed or timed out; inspect renderer.log")
@@ -131,6 +145,7 @@ def main(argv=None):
     p.add_argument("--baseline",type=Path)
     p.add_argument("--timeout",type=float,default=240)
     p.add_argument("--save-test",action="store_true")
+    p.add_argument("--extended",action="store_true",help="Skell Preset routing and library audit")
     try: return audit(p.parse_args(argv))
     except (OSError,ValueError,KeyError) as exc: print(f"Quick4 audit failed: {exc}",file=sys.stderr);return 1
 if __name__=="__main__": raise SystemExit(main())

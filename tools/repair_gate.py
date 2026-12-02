@@ -29,6 +29,7 @@ def evaluate(baseline,candidate,plan):
     def targets(report):
         return {(k,t["id"]) for k,v in report.items() if k.startswith(("layout","semantic")) and isinstance(v,dict) for t in v.get("targets",[])}
     missing=coverage(before)-coverage(after)
+    hidden={(k,t["id"]) for k,v in after.items() if k.startswith(("layout","semantic")) and isinstance(v,dict) for t in v.get("targets",[]) if t.get("visible") is False} & {(k,t["id"]) for k,v in before.items() if k.startswith(("layout","semantic")) and isinstance(v,dict) for t in v.get("targets",[]) if t.get("visible") is True}
     removed=targets(before)-targets(after)
     changes=[]; failures=[]
     for entry in plan["scenes"]:
@@ -39,8 +40,8 @@ def evaluate(baseline,candidate,plan):
         if not c["same_size"] or c.get("changed_fraction",1)>limit:failures.append(name)
     if not changes:raise ValueError("Require real paired scene captures")
     unresolved=expected&new;introduced=new-old
-    passed=not (unresolved or introduced or missing or removed or failures)
-    return {"passed":passed,"resolved":sorted(expected-new),"unresolved":sorted(unresolved),"new_findings":sorted(introduced),"missing_checks":sorted(missing),"removed_targets":sorted(removed),"image_budget_failures":failures,"comparisons":changes,"visual_review":"required","release_approval":False}
+    passed=not (unresolved or introduced or missing or removed or hidden or failures)
+    return {"passed":passed,"resolved":sorted(expected-new),"unresolved":sorted(unresolved),"new_findings":sorted(introduced),"missing_checks":sorted(missing),"removed_targets":sorted(removed),"newly_hidden_targets":sorted(hidden),"image_budget_failures":failures,"comparisons":changes,"visual_review":"required","release_approval":False}
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--baseline",type=Path,required=True);p.add_argument("--candidate",type=Path,required=True);p.add_argument("--plan",type=Path,required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args(argv)
     try:

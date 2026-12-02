@@ -120,8 +120,11 @@ def review(folder, baseline=None, tolerance=8, fraction_limit=.01):
         if provenance.get("source_commit") and native.get("source_commit") and provenance["source_commit"]!=native["source_commit"]:
             output["warnings"].append("Native checks and screenshot provenance refer to different source commits")
     else: output["warnings"].append("Native quality checks not supplied by renderer")
+    output["stress_review"]=read_json(folder/"stress-review.json") if (folder/"stress-review.json").is_file() else None
+    if output["stress_review"] and output["stress_review"].get("passed") is not True:
+        output["warnings"].append("Sustained native playback stress gate failed")
     output["process_monitors"]={}
-    for name in ("process-monitor.json","save-monitor.json"):
+    for name in ("process-monitor.json","save-monitor.json","monitor.json"):
         if (folder/name).is_file(): output["process_monitors"][name]=read_json(folder/name)
     output["status"]="review-required"
     return output
@@ -153,6 +156,18 @@ def report_summary(report):
         for issue in row.get("issues",[]):
             lines.append(f"    {issue.get('kind','Issue')}: {issue.get('id','')}  {issue.get('rect','')}")
         for error in row.get("errors",[]): lines.append("    "+str(error))
+    stress=report.get("stress_review")
+    if stress:
+        lines.extend(["","SUSTAINED NATIVE PLAYBACK","PASS" if stress.get("passed") else "FINDING"])
+        row=stress.get("native") or {}
+        lines.append(f"{row.get('instances','—')} instances  |  {row.get('sample_rate','—')} Hz / {row.get('block_size','—')} samples")
+        lines.append(f"Callback P95 {row.get('p95_us',0):.1f} µs  |  maximum {row.get('max_us',0):.1f} µs")
+        lines.append(f"Budget misses {row.get('deadline_misses','—')}/{row.get('blocks','—')}  |  late wakes {row.get('late_wakeups','—')}")
+        lines.append(f"Editor opens/closes {row.get('editor_opens','—')}/{row.get('editor_closes','—')}  |  nonfinite samples {row.get('nonfinite_samples','—')}")
+        memory=stress.get("memory") or {}
+        lines.append("RSS: "+str(memory.get("status","unverified")))
+        if isinstance(memory.get("delta_mib"),(float,int)):lines.append(f"Median RSS change {memory['delta_mib']:+.2f} MiB")
+        lines.extend([str(stress.get("build_note","Compiler optimization not declared")), "Source: "+str(stress.get("source_commit","unverified")), "Paced synthetic audio; not real-time DAW playback or leak certification."])
     lines.extend(["","ANIMATION SEQUENCES"])
     for s in report["sequences"]:
         lines.append(f"{s['name']}  |  {s['frames']} frames  |  {s['unchanged_transitions']} unchanged transitions"

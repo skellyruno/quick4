@@ -25,6 +25,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--binary",type=Path,required=True);p.add_argument("--commit-file",type=Path,required=True);p.add_argument("--sha256",required=True);p.add_argument("--output",type=Path,required=True)
     p.add_argument("--seconds",type=int,default=30);p.add_argument("--rate",type=int,default=48000);p.add_argument("--block",type=int,default=512);p.add_argument("--instances",type=int,default=2)
+    p.add_argument("--build-note",default="Compiler optimization not declared")
     a=p.parse_args(argv)
     try:
         if not 3<=a.seconds<=1800 or not 44100<=a.rate<=192000 or not 32<=a.block<=2048 or not 1<=a.instances<=4:raise ValueError("Invalid stress configuration")
@@ -32,7 +33,7 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="quick4-stress-") as temp:
             monitor=run_monitored([*prefix(),binary,"stress",out,str(a.seconds),str(a.rate),str(a.block),str(a.instances)],out/"native.log",out/"monitor.json",timeout=a.seconds*3+90,env=isolated_env(Path(temp)),cwd=temp)
         native=json.loads((out/"stress.json").read_text()) if (out/"stress.json").exists() else None
-        result={**prov,"native":native,"memory":growth(monitor["samples"]),"exit_code":monitor["exit_code"],"timed_out":monitor["timed_out"],"host_validation":"not performed","visual_review":"required"}
+        result={**prov,"build_note":a.build_note,"native":native,"memory":growth(monitor["samples"]),"exit_code":monitor["exit_code"],"timed_out":monitor["timed_out"],"host_validation":"not performed","visual_review":"required"}
         result["passed"]=bool(native and native.get("passed") is True and not monitor["timed_out"] and monitor["exit_code"]==0 and result["memory"]["status"]!="growth-candidate")
         write(out/"stress-review.json",result);print(json.dumps(result,indent=2));return 0 if result["passed"] else 1
     except (OSError,ValueError,KeyError,RuntimeError) as exc:print(str(exc),file=sys.stderr);return 1

@@ -117,7 +117,7 @@ class Desktop(tk.Tk):
         fields=ttk.Frame(f); fields.pack(fill="x",pady=(12,8))
         self.audit_vars={k:tk.StringVar() for k in ("renderer","commit_file","renderer_sha256","output","baseline")}
         self.audit_plugin=tk.StringVar(value="skelliere-rack"); self.audit_origin=tk.StringVar(value="local-build")
-        self.audit_save=tk.BooleanVar(value=True)
+        self.audit_save=tk.BooleanVar(value=True); self.audit_extended=tk.BooleanVar(value=False)
         ttk.Label(fields,text="Plugin").grid(row=0,column=0,sticky="w")
         ttk.Combobox(fields,textvariable=self.audit_plugin,values=sorted(PROFILES),state="readonly").grid(row=0,column=1,sticky="ew",pady=2)
         ttk.Label(fields,text="Binary origin").grid(row=1,column=0,sticky="w")
@@ -126,7 +126,9 @@ class Desktop(tk.Tk):
             self.path_row(fields,label,self.audit_vars[key],chooser,i)
         ttk.Label(fields,text="Expected renderer SHA-256").grid(row=6,column=0,sticky="w",padx=(0,10))
         ttk.Entry(fields,textvariable=self.audit_vars["renderer_sha256"]).grid(row=6,column=1,columnspan=2,sticky="ew",pady=3)
-        ttk.Checkbutton(f,text="Skelliere named preset-save regression (where supported)",variable=self.audit_save).pack(anchor="w",pady=4)
+        options=ttk.Frame(f); options.pack(fill="x",pady=4)
+        ttk.Checkbutton(options,text="Skelliere preset-save regression",variable=self.audit_save).pack(side="left")
+        ttk.Checkbutton(options,text="Skell Preset extended audit",variable=self.audit_extended).pack(side="left",padx=(14,0))
         self.audit_button=ttk.Button(f,text="Run monitored audit",command=self.run_audit); self.audit_button.pack(anchor="e",side="bottom")
         self.audit_log=tk.Text(f,height=5,bg="#101215",fg=INK,wrap="word",font=("TkFixedFont",10),padx=8,pady=6,relief="flat",state="disabled")
         self.audit_log.pack(fill="both",expand=True,pady=(8,0))
@@ -141,6 +143,7 @@ class Desktop(tk.Tk):
             if v[k]: cmd+=["--"+k.replace("_","-"),str(Path(v[k]).expanduser().resolve())]
         cmd+=["--renderer-sha256",v["renderer_sha256"],"--timeout","600"]
         if self.audit_save.get() and PROFILES[m]["save_check"]: cmd.append("--save-test")
+        if self.audit_extended.get() and m=="skell-preset-vst":cmd.append("--extended")
         return cmd,v["output"]
     def run_audit(self):
         if self.busy: return
